@@ -60,7 +60,7 @@ describe("Canvas Agent personal Skill registry", () => {
       source: {
         type: "imported",
         originalPath: source,
-        managedPath: expect.stringContaining(".asui-agent/skills/imported/"),
+        managedPath: expect.stringMatching(/\.asui-agent[\\/]skills[\\/]imported[\\/]/),
       },
     })
   })

@@ -10,6 +10,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "brand:assets": "node scripts/generate-lhy-brand-assets.mjs",
     "codex:image-runner": "node scripts/codex-image-runner.mjs",
     "asui:codex-card-server": "node mcp/asui-card-server.mjs"
   },

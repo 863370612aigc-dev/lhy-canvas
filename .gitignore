@@ -26,6 +26,7 @@
 /public/canvas-assets/
 /.asui-codex/
 /.asui-agent/
+/.lhy-canvas/
 /outputs/
 /services/birefnet/__pycache__/
 

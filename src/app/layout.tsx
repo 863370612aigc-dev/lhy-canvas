@@ -15,8 +15,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "阿水画布 · AI Image Workspace",
-  description: "在无限画布中生成、标注并迭代图片。",
+  applicationName: "LHY Canvas",
+  title: "LHY Canvas · 本地 AI 图像工作台",
+  description: "在本地无限画布中生成、批注并迭代图片。",
 };
 
 export default function RootLayout({

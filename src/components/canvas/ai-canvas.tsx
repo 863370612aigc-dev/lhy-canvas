@@ -38,6 +38,7 @@ import {
 import { LoaderCircle, Plus, Scissors, Sparkles, Video } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { LhyBrand } from "@/components/brand/lhy-brand"
 import { CanvasGenerationStatusOverlay } from "@/components/canvas/canvas-generation-status-overlay"
 import { CanvasIdleDotGrid } from "@/components/canvas/canvas-idle-dot-grid"
 import {
@@ -5146,6 +5147,7 @@ export function AiCanvas() {
           />
         </CanvasMainToolbarContext.Provider>
       </div>
+      <LhyBrand />
       {generationOverlay && (
         <CanvasGenerationStatusOverlay
           bounds={generationOverlay.bounds}

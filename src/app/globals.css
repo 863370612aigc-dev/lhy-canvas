@@ -125,6 +125,280 @@
     @apply relative h-screen min-w-0 flex-1 overflow-hidden bg-background;
   }
 
+  .lhy-brand-control {
+    position: absolute;
+    top: 56px;
+    left: 12px;
+    z-index: 45;
+    display: flex;
+    height: 40px;
+    align-items: center;
+    gap: 9px;
+    padding: 5px 11px 5px 5px;
+    border: 1px solid rgb(255 255 255 / 10%);
+    border-radius: 13px;
+    background: rgb(18 18 20 / 92%);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 22%);
+    color: #f4f7f2;
+    cursor: pointer;
+    backdrop-filter: blur(16px);
+    transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+  }
+
+  .lhy-brand-control:hover {
+    border-color: rgb(163 254 68 / 48%);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 30%);
+    transform: translateY(-1px);
+  }
+
+  .lhy-brand-control:focus-visible {
+    outline: 2px solid #a3fe44;
+    outline-offset: 3px;
+  }
+
+  .lhy-brand-badge {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 9px;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%);
+  }
+
+  .lhy-brand-badge img {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .lhy-brand-copy {
+    display: grid;
+    min-width: 84px;
+    text-align: left;
+  }
+
+  .lhy-brand-copy strong {
+    font-size: 12px;
+    font-weight: 680;
+    line-height: 1.1;
+    letter-spacing: -0.015em;
+  }
+
+  .lhy-brand-copy small {
+    margin-top: 3px;
+    color: #9da69b;
+    font-family: var(--font-geist-mono), monospace;
+    font-size: 7px;
+    font-weight: 620;
+    line-height: 1;
+    letter-spacing: 0.15em;
+  }
+
+  .lhy-about-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgb(4 5 4 / 68%);
+    backdrop-filter: blur(12px);
+  }
+
+  .lhy-about-dialog {
+    width: min(440px, 100%);
+    overflow: hidden;
+    border: 1px solid rgb(255 255 255 / 11%);
+    border-radius: 22px;
+    background: #151617;
+    box-shadow: 0 30px 90px rgb(0 0 0 / 58%);
+    color: #f4f7f2;
+  }
+
+  .lhy-about-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 22px 22px 18px;
+  }
+
+  .lhy-about-identity {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+  }
+
+  .lhy-about-identity img {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+  }
+
+  .lhy-about-kicker {
+    margin: 0 0 4px;
+    color: #a3fe44;
+    font-family: var(--font-geist-mono), monospace;
+    font-size: 9px;
+    font-weight: 680;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  .lhy-about-identity h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 680;
+    line-height: 1;
+    letter-spacing: -0.035em;
+  }
+
+  .lhy-about-close {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: #9da69b;
+    cursor: pointer;
+    font-size: 22px;
+    line-height: 1;
+  }
+
+  .lhy-about-close:hover {
+    border-color: rgb(255 255 255 / 8%);
+    background: rgb(255 255 255 / 5%);
+    color: #f4f7f2;
+  }
+
+  .lhy-about-close:focus-visible,
+  .lhy-about-links a:focus-visible {
+    outline: 2px solid #a3fe44;
+    outline-offset: 2px;
+  }
+
+  .lhy-about-summary {
+    margin: 0;
+    padding: 0 22px 20px;
+    color: #aeb5ac;
+    font-size: 13px;
+    line-height: 1.7;
+  }
+
+  .lhy-about-facts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    margin: 0 22px 20px;
+    overflow: hidden;
+    border: 1px solid #2b2d2c;
+    border-radius: 15px;
+    background: #2b2d2c;
+  }
+
+  .lhy-about-facts div {
+    min-width: 0;
+    padding: 12px 13px;
+    background: #1b1d1c;
+  }
+
+  .lhy-about-facts dt {
+    margin-bottom: 5px;
+    color: #7f877d;
+    font-size: 10px;
+  }
+
+  .lhy-about-facts dd {
+    overflow: hidden;
+    margin: 0;
+    color: #e9eee7;
+    font-family: var(--font-geist-mono), monospace;
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lhy-about-attribution {
+    padding: 17px 22px 20px;
+    border-top: 1px solid #292b2a;
+    background: #121312;
+  }
+
+  .lhy-about-attribution p {
+    margin: 0;
+    color: #8e968c;
+    font-size: 11px;
+    line-height: 1.6;
+  }
+
+  .lhy-about-links {
+    display: flex;
+    gap: 14px;
+    margin-top: 10px;
+  }
+
+  .lhy-about-links a {
+    color: #a3fe44;
+    font-size: 11px;
+    font-weight: 620;
+    text-decoration: none;
+  }
+
+  .lhy-about-links a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  @media (max-width: 760px) {
+    .lhy-brand-control {
+      top: 56px;
+      left: 12px;
+      width: 38px;
+      height: 38px;
+      padding: 4px;
+      border-radius: 12px;
+    }
+
+    .lhy-brand-badge {
+      width: 28px;
+      height: 28px;
+      flex-basis: 28px;
+    }
+
+    .lhy-brand-copy {
+      display: none;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .lhy-about-backdrop {
+      align-items: end;
+      padding: 10px;
+    }
+
+    .lhy-about-dialog {
+      border-radius: 20px;
+    }
+
+    .lhy-about-facts {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lhy-brand-control {
+      transition: none;
+    }
+
+    .lhy-brand-control:hover {
+      transform: none;
+    }
+  }
+
   .canvas-surface {
     @apply absolute inset-0;
   }
