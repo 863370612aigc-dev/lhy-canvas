@@ -110,11 +110,17 @@ try {
 
   $nodeCommand = Get-Command "node.exe" -ErrorAction Stop
   $npmCommand = Get-Command "npm.cmd" -ErrorAction Stop
-  $nodeVersion = (& $nodeCommand.Source --version).Trim().TrimStart("v")
-  $nodeMajor = [int]($nodeVersion.Split(".")[0])
-  if ($nodeMajor -lt 18) {
-    throw "Node.js 18 or newer is required. Current version: $nodeVersion."
+  $rawNodeVersion = (& $nodeCommand.Source --version).Trim()
+  $versionGate = Join-Path $projectRoot "scripts\node-version-support.mjs"
+  $gateOutput = & $nodeCommand.Source $versionGate "--check" $rawNodeVersion
+  if ($LASTEXITCODE -ne 0) {
+    $gateMessage = ($gateOutput | Out-String).Trim()
+    if (-not $gateMessage) {
+      $gateMessage = "需要 Node.js ^20.19.0 || >=22.12.0。当前版本：$rawNodeVersion。请安装 Node.js 22.12 LTS 或更高版本后重新启动：https://nodejs.org/"
+    }
+    throw $gateMessage
   }
+  $nodeVersion = ($gateOutput | Out-String).Trim()
   Write-LhyStatus "Using Node.js $nodeVersion"
 
   if (-not (Test-Path -LiteralPath ".env.local")) {

@@ -140,9 +140,24 @@ sequenceDiagram
 
 ## 7. 持久化
 
-- 画布文档：tldraw persistence key 保存到浏览器本地存储。
-- 图像版本：开发环境写入 `public/canvas-assets`，该目录已在 Git 中忽略。
-- 版本关系：通过 `versionId` 和 `parentVersionId` 建立。
+### 存储位置
+
+- 画布文档：tldraw 以 persistence key 写入当前来源的浏览器 **IndexedDB**（不是 `localStorage`）。数据按“协议 + 主机 + 端口”隔离，因此 Windows 启动器固定 3001 端口。
+- 新的图像与视频资产：用户数据目录 `<dataRoot>/data/canvas-assets/<sha256>.<ext>`，内容寻址。`dataRoot` 默认 Windows `%LOCALAPPDATA%\LHY Canvas`、macOS `~/Library/Application Support/LHY Canvas`、Linux `$XDG_DATA_HOME/LHY Canvas`，可用 `LHY_CANVAS_DATA_DIR` 覆盖。该目录禁止落在项目目录、`public`、`.next`、`node_modules` 内，并拒绝符号链接与目录联接。
+- 当前画布服务端镜像：`<dataRoot>/data/current/state.json`。
+- 备份包：`<dataRoot>/backups/{manual|automatic|pre-restore}/*.zip`。
+- 恢复日志与暂存区：`<dataRoot>/data/journals`、`<dataRoot>/data/staging`。
+- 遗留资产：`public/canvas-assets` 保持只读兼容，`/canvas-assets/<文件名>` 路由同时读取新旧两处，旧文件不删除、不搬移。遗留 SVG 只以 `Content-Disposition: attachment` 加 `default-src 'none'; sandbox` 返回。
+- 版本关系：通过 `versionId` 和 `parentVersionId` 建立，并以 `lhyImageVersionsV1` 写入画布文档元数据，使版本号在刷新和进程重启后保持稳定。
+
+### 备份与恢复边界
+
+- 备份捕获只从**文档域记录**出发，排除 camera、selection、session 等实例状态，且不调用 tldraw 会发起网络请求的序列化入口。远程 URL 在解析前即被拒绝，只接受内嵌 `data:`/blob 字节与经过校验的同源 `/canvas-assets/<安全文件名>`。
+- 归档为 ZIP，含 `manifest.json`（`format`、`schemaVersion`、`appVersion`、`revision`、逐条 SHA-256 与字节数）、`canvas.tldr`、`versions.json` 和 `assets/<sha256>.<ext>`。
+- 解压前先做中央目录元数据扫描，拒绝加密、多卷、ZIP64、数据描述符、未知大小、非 store/deflate 压缩方式，以及本地头与中央目录不一致的条目；并对绝对路径、驱动器/UNC、`..`、NUL、Windows 保留设备名和大小写重复路径做拒绝。
+- 当前画布采用 CAS：每次持久化提交 `{baseRevision, canvas, versions}`，服务端规范化后比对再原子发布新版本。base 版本过期返回冲突且不改变现有版本。
+- 恢复是可恢复的两阶段流程，不是跨边界原子操作：预览零写入并返回与归档 SHA-256、目标版本绑定的短期令牌；提交前必须存在同一基础版本、且校验通过的 `pre-restore` 安全副本；随后写入 `staged -> server-committed -> browser-imported -> verified` 持久日志。非终态日志期间画布写入与备份创建返回 423。
+- 自动备份只在新版本成功落盘后触发，10 分钟合并一次、内容相同则去重、保留最新 5 份；轮换只删除校验通过的自动备份，且不会删除被日志引用的 `pre-restore` 备份。三类备份共用 5 GiB 上限。
 
 ## 8. 测试策略
 

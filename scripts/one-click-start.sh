@@ -18,26 +18,33 @@ fail() {
   exit 1
 }
 
-version_at_least_18() {
-  local major
-  major="$(node -p 'process.versions.node.split(".")[0]')"
-  [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 18 ))
+ensure_node_runtime() {
+  local raw message
+  raw="$(node --version 2>/dev/null || true)"
+  if message="$(node "$ROOT_DIR/scripts/node-version-support.mjs" --check "$raw" 2>/dev/null)"; then
+    log "使用 Node.js ${message}"
+    return 0
+  fi
+  if [[ -z "$message" ]]; then
+    message="需要 Node.js ^20.19.0 || >=22.12.0。当前版本：${raw:-未知}。请安装 Node.js 22.12 LTS 或更高版本后重新启动：https://nodejs.org/"
+  fi
+  fail "$message"
 }
 
 ensure_node() {
   if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
-    version_at_least_18 || fail "Node.js 版本过低，需要 Node.js 18 或更高版本。当前版本：$(node -v)"
+    ensure_node_runtime
     return
   fi
 
   if command -v brew >/dev/null 2>&1; then
     log "未检测到 Node.js，尝试通过 Homebrew 安装"
     brew install node
-    version_at_least_18 || fail "Node.js 安装完成，但版本仍低于 18。"
+    ensure_node_runtime
     return
   fi
 
-  fail "未检测到 Node.js。请先安装 Node.js 18+：https://nodejs.org/"
+  fail "未检测到 Node.js。请先安装 Node.js 22.12 LTS 或更高版本：https://nodejs.org/"
 }
 
 ensure_dependencies() {

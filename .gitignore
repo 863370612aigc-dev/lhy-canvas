@@ -28,6 +28,8 @@
 /.asui-agent/
 /.lhy-canvas/
 /outputs/
+# agent working state: plans, run logs and captured QA artifacts stay local
+/.omo/
 /services/birefnet/__pycache__/
 
 # debug
