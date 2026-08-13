@@ -5,6 +5,10 @@ import type { AppendMessage } from "@assistant-ui/react"
 
 import { writeAgentPromptToCanvas } from "@/lib/canvas-agent/canvas-commands/prompt-writeback"
 import { writeAgentTaskToCanvas } from "@/lib/canvas-agent/canvas-commands/writeback"
+import {
+  canvasCommandBridge,
+  isCanvasRecoveryPendingError,
+} from "@/lib/canvas-agent/canvas-commands/bridge"
 import type {
   CanvasCommandBounds,
   CanvasOccupiedBounds,
@@ -90,6 +94,7 @@ export function useAgentTasks({
   )
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState("")
+  const [canvasRecoveryEpoch, setCanvasRecoveryEpoch] = useState(0)
   const boundsByTaskRef = useRef(
     new Map<
       string,
@@ -110,6 +115,16 @@ export function useAgentTasks({
         tasks.filter((task) => sessionTaskIds.has(task.id))
       ),
     [sessionTaskIds, tasks]
+  )
+
+  useEffect(
+    () =>
+      canvasCommandBridge.subscribeRecoveryAvailability((availability) => {
+        if (availability === "ready") {
+          setCanvasRecoveryEpoch((current) => current + 1)
+        }
+      }),
+    []
   )
 
   const registerSessionTask = useCallback((taskId: string) => {
@@ -176,7 +191,7 @@ export function useAgentTasks({
         })
       } catch (reason) {
         promptWritebackTaskIdsRef.current.delete(promptTask.id)
-        if (!cancelled) {
+        if (!cancelled && !isCanvasRecoveryPendingError(reason)) {
           setError(
             reason instanceof Error ? reason.message : "提示词画板写入失败"
           )
@@ -188,7 +203,7 @@ export function useAgentTasks({
     return () => {
       cancelled = true
     }
-  }, [getCanvasContext, tasks])
+  }, [canvasRecoveryEpoch, getCanvasContext, tasks])
 
   useEffect(() => {
     if (!foregroundTask) return
@@ -257,7 +272,7 @@ export function useAgentTasks({
         if (advanceRevisionRef.current === revisionKey) {
           advanceRevisionRef.current = ""
         }
-        if (!cancelled) {
+        if (!cancelled && !isCanvasRecoveryPendingError(reason)) {
           setError(reason instanceof Error ? reason.message : "Agent 任务推进失败")
         }
       }
@@ -273,6 +288,7 @@ export function useAgentTasks({
     }
   }, [
     conversationStartedAt,
+    canvasRecoveryEpoch,
     foregroundTask,
     getCanvasContext,
     tasks,

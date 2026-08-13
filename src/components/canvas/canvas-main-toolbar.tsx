@@ -7,6 +7,7 @@ import {
   AlignSelectionIcon,
   ColorsIcon,
   CursorPointer01Icon,
+  DatabaseBackupIcon,
   HandIcon,
   ImageAdd01Icon,
   ImageCropIcon,
@@ -50,7 +51,7 @@ function persistCanvasSnapModePreference(enabled: boolean) {
   }
 }
 
-type CanvasMainToolbarContextValue = {
+export type CanvasMainToolbarContextValue = {
   assistantMode: "codex" | "agent"
   assistantOpen: boolean
   assistantBusy: boolean
@@ -58,6 +59,7 @@ type CanvasMainToolbarContextValue = {
   onCreateVideoNode: () => void
   onToggleAssistant: () => void
   onOpenApiConfig: () => void
+  onOpenBackup: () => void
   slicingActive: boolean
   sliceResultCount: number
   onToggleSlicing: () => void
@@ -306,6 +308,11 @@ export function CanvasMainToolbar() {
           </>
         )}
         <span className="canvas-main-toolbar__separator" aria-hidden="true" />
+        <ToolButton
+          icon={DatabaseBackupIcon}
+          label="备份与恢复"
+          onClick={() => runAction(canvasActions.onOpenBackup)}
+        />
         {canvasActions.assistantMode === "codex" && (
           <ToolButton
             icon={Settings01Icon}

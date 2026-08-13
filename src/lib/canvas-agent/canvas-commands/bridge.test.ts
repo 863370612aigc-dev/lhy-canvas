@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 
 import type { AgentCanvasCommandBatch } from "./schema"
-import { createCanvasCommandBridge } from "./bridge"
+import {
+  CanvasRecoveryPendingError,
+  createCanvasCommandBridge,
+} from "./bridge"
 
 const batch: AgentCanvasCommandBatch = {
   id: "canvas-write-task-1-r1",
@@ -88,5 +91,49 @@ describe("createCanvasCommandBridge", () => {
       resultNodeIds: [],
       errors: [{ message: "当前没有可写入的画布" }],
     })
+  })
+
+  it("keeps recovery-blocked batches retryable and applies a resumed batch exactly once", async () => {
+    const handler = vi.fn(async () => ({
+      batchId: batch.id,
+      taskId: batch.taskId,
+      status: "applied" as const,
+      resultNodeIds: ["shape-result"],
+      artifactNodeIds: {},
+      errors: [],
+    }))
+    const bridge = createCanvasCommandBridge({
+      initialRecoveryAvailability: "pending",
+    })
+    bridge.subscribe(handler)
+
+    await expect(bridge.publish(batch)).rejects.toBeInstanceOf(
+      CanvasRecoveryPendingError
+    )
+    expect(handler).not.toHaveBeenCalled()
+
+    bridge.setRecoveryAvailability("ready")
+    const [first, retry] = await Promise.all([
+      bridge.publish(batch),
+      bridge.publish(batch),
+    ])
+
+    expect(first).toEqual(retry)
+    expect(handler).toHaveBeenCalledOnce()
+  })
+
+  it("notifies recovery subscribers only when availability changes", () => {
+    const bridge = createCanvasCommandBridge({
+      initialRecoveryAvailability: "pending",
+    })
+    const listener = vi.fn()
+    bridge.subscribeRecoveryAvailability(listener)
+
+    bridge.setRecoveryAvailability("pending")
+    bridge.setRecoveryAvailability("ready")
+    bridge.setRecoveryAvailability("ready")
+
+    expect(listener).toHaveBeenCalledOnce()
+    expect(listener).toHaveBeenCalledWith("ready")
   })
 })

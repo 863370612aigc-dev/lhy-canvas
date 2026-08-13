@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import type { AgentTask } from "../task-schema"
+import { CanvasRecoveryPendingError } from "./bridge"
 import { writeAgentTaskToCanvas } from "./writeback"
 
 const task = {
@@ -84,5 +85,28 @@ describe("writeAgentTaskToCanvas", () => {
       )
     ).rejects.toThrow("writing-canvas")
     expect(publish).not.toHaveBeenCalled()
+  })
+
+  it("does not acknowledge or advance a task when canvas recovery is pending", async () => {
+    const fetcher = vi.fn()
+    const batchError = new CanvasRecoveryPendingError()
+    const publish = vi.fn(async () => {
+      throw batchError
+    })
+
+    await expect(
+      writeAgentTaskToCanvas(
+        {
+          task,
+          viewportBounds: { x: 0, y: 0, w: 1600, h: 900 },
+        },
+        { publish, fetcher }
+      )
+    ).rejects.toBe(batchError)
+
+    expect(publish).toHaveBeenCalledOnce()
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(task.revision).toBe(2)
+    expect(task.status).toBe("writing-canvas")
   })
 })

@@ -5,6 +5,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
@@ -20,9 +21,10 @@ import {
   Group2d,
   HTMLContainer,
   ImageShapeUtil,
+  parseTldrawJsonFile,
   Rectangle2d,
-  serializeTldrawJson,
   SnapIndicatorOverlayUtil,
+  TLDOCUMENT_ID,
   Tldraw,
   type TLAsset,
   TLAssetId,
@@ -40,6 +42,12 @@ import { LoaderCircle, Plus, Scissors, Sparkles, Video } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { LhyBrand } from "@/components/brand/lhy-brand"
 import { CanvasGenerationStatusOverlay } from "@/components/canvas/canvas-generation-status-overlay"
+import {
+  CanvasBackupDialog,
+  createCanvasBackupDialogOperations,
+  type CanvasBackupDialogOperations,
+} from "@/components/canvas/canvas-backup-dialog"
+import { CanvasRecoveryGate } from "@/components/canvas/canvas-recovery-gate"
 import { CanvasIdleDotGrid } from "@/components/canvas/canvas-idle-dot-grid"
 import {
   CanvasMainToolbar,
@@ -55,7 +63,10 @@ import {
 import { CanvasApiConfigDialog } from "@/components/canvas/canvas-toolbar"
 import { CodexTaskPanel, type ResolvedCodexCanvasContext } from "@/components/canvas/codex-task-panel"
 import { GenerationPanel, type VideoResolution } from "@/components/canvas/generation-panel"
-import { canvasCommandBridge } from "@/lib/canvas-agent/canvas-commands/bridge"
+import {
+  CanvasRecoveryPendingError,
+  canvasCommandBridge,
+} from "@/lib/canvas-agent/canvas-commands/bridge"
 import type {
   AgentCanvasCommandAcknowledgement,
   AgentCanvasCommandBatch,
@@ -88,12 +99,39 @@ import {
 import { CANVAS_PERSISTENCE_KEY, IMAGE_VERSION_STORAGE_KEY } from "@/lib/canvas/persistence"
 import {
   CANVAS_WORKSPACE_CHANGED_EVENT,
+  CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT,
+  notifyCanvasWorkspacePersistenceError,
   persistCanvasDocumentToWorkspace,
   persistCanvasTextToWorkspace,
-  persistImageVersionToWorkspace,
   persistVideoToWorkspace,
+  type CanvasWorkspacePersistenceErrorDetail,
 } from "@/lib/canvas/workspace"
 import { generatePoster } from "@/lib/canvas/poster-generator"
+import { persistImageVersion } from "@/lib/canvas/image-version-persistence"
+import {
+  canvasBackupApiClient,
+  captureBrowserCanvas,
+  createCurrentCanvasManualBackup,
+  executeCanvasRestore,
+  persistReadyCanvasWorkspace,
+  publishReadyCanvasMirror,
+  runGuardedCanvasBoot,
+  resumeCanvasRestore,
+  loadStoredServerCanvasWithSafety,
+  type CanvasBootState,
+  type CapturedBrowserCanvas,
+} from "@/lib/canvas/backup-client"
+import type { UntouchedCanvasComparison } from "@/lib/canvas-backup/current-state"
+import type { RestoreJournal } from "@/lib/canvas-backup/restore-contract"
+import {
+  VERSION_METADATA_KEY,
+  VERSION_METADATA_SCHEMA_VERSION,
+} from "@/lib/canvas-backup/schema"
+import {
+  canonicalizeRuntimeVersions,
+  rehydrateRuntimeVersions,
+  type CanvasDocument,
+} from "@/lib/canvas-backup/version-graph"
 import { resolveCanvasSizePreset, type CanvasSizePresetId } from "@/lib/canvas/size-presets"
 import { normalizeCanvasSize } from "@/lib/canvas/size"
 import { getSliceDisplaySize, layoutSliceResults } from "@/lib/canvas-slicing/layout"
@@ -530,6 +568,44 @@ const isCanvasSizePresetId = (value: unknown): value is CanvasSizePresetId =>
   typeof value === "string" && ["custom", "1:1", "2:3", "3:4", "9:16", "3:2", "16:9", "a4", "web"].includes(value)
 
 const errorMessage = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback)
+
+type RecoveryComparison = Extract<
+  UntouchedCanvasComparison,
+  { status: "browser-new" | "conflict" }
+>
+
+function persistRuntimeVersionsMetadata(
+  editor: Editor,
+  versions: readonly ImageVersion[]
+) {
+  const document = editor.store.get(TLDOCUMENT_ID)
+  if (!document) return
+  const canonical = canonicalizeRuntimeVersions(versions)
+  const current = (document.meta as Record<string, unknown>)[VERSION_METADATA_KEY]
+  const next = {
+    schemaVersion: VERSION_METADATA_SCHEMA_VERSION,
+    versions: canonical,
+  }
+  if (JSON.stringify(current) === JSON.stringify(next)) return
+  editor.store.update(TLDOCUMENT_ID, (record) => ({
+    ...record,
+    meta: {
+      ...record.meta,
+      [VERSION_METADATA_KEY]: next,
+    },
+  }))
+}
+
+function parseCanvasForEditor(editor: Editor, canvas: CanvasDocument) {
+  const parsed = parseTldrawJsonFile({
+    schema: editor.store.schema,
+    json: JSON.stringify(canvas),
+  })
+  if (!parsed.ok) {
+    throw new Error("备份中的画布无法通过当前编辑器校验")
+  }
+  return parsed.value.getStoreSnapshot()
+}
 const cutoutPhaseLabel: Record<CutoutServicePhase, string> = {
   starting: "正在启动抠图服务",
   processing: "正在识别主体并移除背景",
@@ -1542,28 +1618,6 @@ function syncAllGeneratedMediaToCanvasFrames(editor: Editor) {
   }
 }
 
-async function persistImageVersion(version: ImageVersion) {
-  const response = await fetch("/api/canvas-assets", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ version }),
-  })
-
-  const payload = (await response.json().catch(() => ({}))) as {
-    version?: ImageVersion
-    error?: string
-  }
-
-  if (!response.ok || !payload.version) {
-    throw new Error(payload.error ?? "图片资产保存失败")
-  }
-
-  void persistImageVersionToWorkspace(payload.version).catch(() => undefined)
-  return payload.version
-}
-
 function readFileAsDataUrl(file: File) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
@@ -2355,6 +2409,19 @@ export function AiCanvas() {
   const unlistenRef = useRef<(() => void) | null>(null)
   const viewportSyncFrameRef = useRef<number | null>(null)
   const workspaceSaveTimerRef = useRef<number | null>(null)
+  const mirrorSaveTimerRef = useRef<number | null>(null)
+  const mirrorQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const bootStateRef = useRef<CanvasBootState>("hydrating")
+  const readyEpochRef = useRef(0)
+  const mountGenerationRef = useRef(0)
+  const canvasActivatedRef = useRef(false)
+  const canvasFileHandlerRegisteredRef = useRef(false)
+  const versionsRef = useRef<ImageVersion[]>([])
+  const untouchedCaptureRef = useRef<CapturedBrowserCanvas | null>(null)
+  const serverRevisionRef = useRef<string | null>(null)
+  const nextPublishAcknowledgementRef = useRef<
+    "browser-new" | "browser-wins" | "restore" | undefined
+  >(undefined)
   const lastSelectionKeyRef = useRef("")
   const directCanvasNodePointerRef = useRef<TLShapeId | null>(null)
   const slicingSessionRef = useRef<CanvasSlicingSession | null>(null)
@@ -2412,6 +2479,18 @@ export function AiCanvas() {
   const [statusDetail, setStatusDetail] = useState("")
   const [toastMessage, setToastMessage] = useState("")
   const [versions, setVersions] = useState<ImageVersion[]>([])
+  const [bootState, setBootState] = useState<CanvasBootState>("hydrating")
+  const [recoveryComparison, setRecoveryComparison] =
+    useState<RecoveryComparison | null>(null)
+  const [pendingRestore, setPendingRestore] = useState<RestoreJournal | null>(null)
+  const [recoveryBusyAction, setRecoveryBusyAction] = useState<
+    "use-browser" | "use-server" | "continue" | "rollback" | null
+  >(null)
+  const [recoveryError, setRecoveryError] = useState("")
+  const [backupOpen, setBackupOpen] = useState(false)
+  const [canvasRevision, setCanvasRevision] = useState<string | null>(null)
+  const [backupStatusError, setBackupStatusError] = useState("")
+  const [workspacePersistenceError, setWorkspacePersistenceError] = useState("")
   const [generationOverlay, setGenerationOverlay] = useState<{
     shapeId: TLShapeId
     bounds: Bounds
@@ -2425,6 +2504,9 @@ export function AiCanvas() {
   const videoPollingTaskRef = useRef("")
 
   const getAgentCanvasContext = useCallback(() => {
+    if (bootStateRef.current !== "ready") {
+      throw new CanvasRecoveryPendingError()
+    }
     const editor = editorRef.current
     if (!editor) throw new Error("画布尚未准备完成")
     const selections = getAgentSelections(editor)
@@ -2494,8 +2576,34 @@ export function AiCanvas() {
     }
   }, [])
 
+  const transitionBootState = useCallback((state: CanvasBootState) => {
+    readyEpochRef.current += 1
+    if (state !== "ready") {
+      unlistenRef.current?.()
+      unlistenRef.current = null
+      canvasActivatedRef.current = false
+      if (workspaceSaveTimerRef.current !== null) {
+        window.clearTimeout(workspaceSaveTimerRef.current)
+        workspaceSaveTimerRef.current = null
+      }
+      if (mirrorSaveTimerRef.current !== null) {
+        window.clearTimeout(mirrorSaveTimerRef.current)
+        mirrorSaveTimerRef.current = null
+      }
+    }
+    bootStateRef.current = state
+    setBootState(state)
+    editorRef.current?.updateInstanceState({ isReadonly: state !== "ready" })
+    canvasCommandBridge.setRecoveryAvailability(
+      state === "ready" ? "ready" : "pending"
+    )
+  }, [])
+
   useEffect(() => {
     return () => {
+      mountGenerationRef.current += 1
+      readyEpochRef.current += 1
+      editorRef.current = null
       unlistenRef.current?.()
       if (viewportSyncFrameRef.current !== null) {
         window.cancelAnimationFrame(viewportSyncFrameRef.current)
@@ -2503,8 +2611,16 @@ export function AiCanvas() {
       if (workspaceSaveTimerRef.current !== null) {
         window.clearTimeout(workspaceSaveTimerRef.current)
       }
+      if (mirrorSaveTimerRef.current !== null) {
+        window.clearTimeout(mirrorSaveTimerRef.current)
+      }
+      canvasCommandBridge.setRecoveryAvailability("pending")
     }
   }, [])
+
+  useEffect(() => {
+    versionsRef.current = versions
+  }, [versions])
 
   useEffect(() => {
     slicingSessionRef.current = slicingSession
@@ -2845,6 +2961,9 @@ export function AiCanvas() {
     async (
       batch: AgentCanvasCommandBatch
     ): Promise<AgentCanvasCommandAcknowledgement> => {
+      if (bootStateRef.current !== "ready") {
+        throw new CanvasRecoveryPendingError()
+      }
       const editor = editorRef.current
       if (!editor) {
         return {
@@ -3261,30 +3380,93 @@ export function AiCanvas() {
     []
   )
 
-  useEffect(
-    () => canvasCommandBridge.subscribe(applyAgentCanvasCommands),
-    [applyAgentCanvasCommands]
-  )
+  useEffect(() => {
+    if (bootState !== "ready") return
+    return canvasCommandBridge.subscribe(applyAgentCanvasCommands)
+  }, [applyAgentCanvasCommands, bootState])
 
   const scheduleWorkspaceSave = useCallback((editor: Editor, immediate = false) => {
+    if (bootStateRef.current !== "ready") return
     if (workspaceSaveTimerRef.current !== null) {
       window.clearTimeout(workspaceSaveTimerRef.current)
     }
     workspaceSaveTimerRef.current = window.setTimeout(
       () => {
         workspaceSaveTimerRef.current = null
-        void serializeTldrawJson(editor)
-          .then((content) => persistCanvasDocumentToWorkspace(content))
-          .catch(() => undefined)
+        if (bootStateRef.current !== "ready") return
+        const epoch = readyEpochRef.current
+        const isCurrent = () =>
+          bootStateRef.current === "ready" &&
+          readyEpochRef.current === epoch &&
+          editorRef.current === editor
+        void persistReadyCanvasWorkspace({
+          capture: () => captureBrowserCanvas(editor, versionsRef.current),
+          isCurrent,
+          persist: persistCanvasDocumentToWorkspace,
+          onError: () => {
+            notifyCanvasWorkspacePersistenceError("save-failed")
+          },
+        })
       },
       immediate ? 0 : 700
     )
   }, [])
 
+  const publishCurrentMirror = useCallback(async (editor: Editor) => {
+    if (bootStateRef.current !== "ready") return
+    const epoch = readyEpochRef.current
+    const isCurrent = () =>
+      bootStateRef.current === "ready" &&
+      readyEpochRef.current === epoch &&
+      editorRef.current === editor
+    await publishReadyCanvasMirror({
+      api: canvasBackupApiClient,
+      capture: () => captureBrowserCanvas(editor, versionsRef.current),
+      isCurrent,
+      getServerRevision: () => serverRevisionRef.current,
+      getAcknowledgement: () => nextPublishAcknowledgementRef.current,
+      onPublished: (state) => {
+        nextPublishAcknowledgementRef.current = undefined
+        serverRevisionRef.current = state.revision
+        setCanvasRevision(state.revision)
+        setBackupStatusError("")
+      },
+      onBackupError: (error) => {
+        setBackupStatusError(errorMessage(error, "自动备份失败"))
+      },
+    })
+  }, [])
+
+  const scheduleCurrentMirrorSave = useCallback(
+    (editor: Editor, immediate = false) => {
+      if (bootStateRef.current !== "ready") return
+      if (mirrorSaveTimerRef.current !== null) {
+        window.clearTimeout(mirrorSaveTimerRef.current)
+      }
+      mirrorSaveTimerRef.current = window.setTimeout(
+        () => {
+          mirrorSaveTimerRef.current = null
+          if (bootStateRef.current !== "ready") return
+          mirrorQueueRef.current = mirrorQueueRef.current
+            .then(() => publishCurrentMirror(editor))
+            .catch((error) => {
+              const message = errorMessage(error, "本机画布安全副本保存失败")
+              setBackupStatusError(message)
+              setToastMessage(message)
+            })
+        },
+        immediate ? 0 : 900
+      )
+    },
+    [publishCurrentMirror]
+  )
+
   useEffect(() => {
     const saveToSelectedWorkspace = () => {
       const editor = editorRef.current
-      if (editor) scheduleWorkspaceSave(editor, true)
+      if (editor && bootStateRef.current === "ready") {
+        scheduleWorkspaceSave(editor, true)
+      }
     }
     window.addEventListener(
       CANVAS_WORKSPACE_CHANGED_EVENT,
@@ -3297,52 +3479,76 @@ export function AiCanvas() {
       )
   }, [scheduleWorkspaceSave])
 
-  const handleMount = useCallback(
+  useEffect(() => {
+    const showWorkspacePersistenceError = (event: Event) => {
+      const detail = (event as CustomEvent<CanvasWorkspacePersistenceErrorDetail>)
+        .detail
+      if (detail?.message) {
+        setWorkspacePersistenceError(detail.message)
+        setToastMessage(detail.message)
+      }
+    }
+    window.addEventListener(
+      CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT,
+      showWorkspacePersistenceError
+    )
+    return () =>
+      window.removeEventListener(
+        CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT,
+        showWorkspacePersistenceError
+      )
+  }, [])
+
+  const activateCanvas = useCallback(
     (editor: Editor) => {
-      editorRef.current = editor
-      applyAsuiCanvasTheme(editor)
-      editor.user.updateUserPreferences({
-        colorScheme: "dark",
-        isSnapMode: readCanvasSnapModePreference(),
-      })
+      if (
+        editorRef.current !== editor ||
+        bootStateRef.current !== "ready"
+      ) return
+      if (canvasActivatedRef.current) return
+      canvasActivatedRef.current = true
+      editor.updateInstanceState({ isReadonly: false })
       migrateVersionLinkArrows(editor)
       syncAllGeneratedMediaToCanvasFrames(editor)
       migrateLooseImportedImages(editor)
       migrateSliceResultDisplaySizes(editor)
-      editor.registerExternalContentHandler("files", async (content) => {
-        const imageFiles = content.files.filter((file) =>
-          file.type.toLowerCase().startsWith("image/")
-        )
-        const remainingFiles = content.files.filter(
-          (file) => !file.type.toLowerCase().startsWith("image/")
-        )
+      if (!canvasFileHandlerRegisteredRef.current) {
+        canvasFileHandlerRegisteredRef.current = true
+        editor.registerExternalContentHandler("files", async (content) => {
+          const imageFiles = content.files.filter((file) =>
+            file.type.toLowerCase().startsWith("image/")
+          )
+          const remainingFiles = content.files.filter(
+            (file) => !file.type.toLowerCase().startsWith("image/")
+          )
 
-        if (imageFiles.length > 0) {
-          editor.markHistoryStoppingPoint("import-images")
-          try {
-            const importedVersions = await importImageFilesIntoCanvas(
-              editor,
-              imageFiles,
-              content.point
-            )
-            setVersions((current) => [...current, ...importedVersions])
-          } catch (reason) {
-            setToastMessage(errorMessage(reason, "图片导入失败"))
-          }
-        }
-
-        if (remainingFiles.length > 0) {
-          const assets = (
-            await Promise.all(
-              remainingFiles.map((file) =>
-                editor.getAssetForExternalContent({ type: "file", file })
+          if (imageFiles.length > 0) {
+            editor.markHistoryStoppingPoint("import-images")
+            try {
+              const importedVersions = await importImageFilesIntoCanvas(
+                editor,
+                imageFiles,
+                content.point
               )
-            )
-          ).filter((asset): asset is TLAsset => Boolean(asset))
-          const position = content.point ?? editor.getViewportPageBounds().center
-          await createShapesForAssets(editor, assets, position)
-        }
-      })
+              setVersions((current) => [...current, ...importedVersions])
+            } catch (reason) {
+              setToastMessage(errorMessage(reason, "图片导入失败"))
+            }
+          }
+
+          if (remainingFiles.length > 0) {
+            const assets = (
+              await Promise.all(
+                remainingFiles.map((file) =>
+                  editor.getAssetForExternalContent({ type: "file", file })
+                )
+              )
+            ).filter((asset): asset is TLAsset => Boolean(asset))
+            const position = content.point ?? editor.getViewportPageBounds().center
+            await createShapesForAssets(editor, assets, position)
+          }
+        })
+      }
       const canvasNameUpdates = editor
         .getCurrentPageShapes()
         .filter(
@@ -3376,6 +3582,7 @@ export function AiCanvas() {
       syncSelection(editor)
       syncViewportUi(editor)
       scheduleWorkspaceSave(editor)
+      scheduleCurrentMirrorSave(editor, true)
       lastSelectionKeyRef.current = editor.getSelectedShapeIds().join("|")
       unlistenRef.current?.()
 
@@ -3383,6 +3590,7 @@ export function AiCanvas() {
         syncSelection(editor)
         scheduleViewportSync(editor)
         scheduleWorkspaceSave(editor)
+        scheduleCurrentMirrorSave(editor)
       }, {
         source: "all",
         scope: "document",
@@ -3431,8 +3639,324 @@ export function AiCanvas() {
         stopSessionListener()
       }
     },
-    [scheduleViewportSync, scheduleWorkspaceSave, syncSelection, syncViewportUi]
+    [
+      scheduleCurrentMirrorSave,
+      scheduleViewportSync,
+      scheduleWorkspaceSave,
+      syncSelection,
+      syncViewportUi,
+    ]
   )
+
+  const handleMount = useCallback(
+    (editor: Editor) => {
+      const generation = ++mountGenerationRef.current
+      unlistenRef.current?.()
+      unlistenRef.current = null
+      canvasActivatedRef.current = false
+      canvasFileHandlerRegisteredRef.current = false
+      editorRef.current = editor
+      const isCurrent = () =>
+        mountGenerationRef.current === generation &&
+        editorRef.current === editor
+      applyAsuiCanvasTheme(editor)
+      editor.user.updateUserPreferences({
+        colorScheme: "dark",
+        isSnapMode: readCanvasSnapModePreference(),
+      })
+      editor.updateInstanceState({ isReadonly: true })
+      transitionBootState("hydrating")
+
+      void runGuardedCanvasBoot({
+        api: canvasBackupApiClient,
+        capture: () => captureBrowserCanvas(editor),
+        isCurrent,
+        onVersions: (hydratedVersions) => {
+          const next = [...hydratedVersions]
+          versionsRef.current = next
+          setVersions(next)
+        },
+        onState: transitionBootState,
+        onResolved: (resolution) => {
+          untouchedCaptureRef.current = resolution.capture
+          serverRevisionRef.current = resolution.serverState?.revision ?? null
+          setCanvasRevision(resolution.serverState?.revision ?? resolution.capture.revision)
+          setPendingRestore(resolution.pendingRestore)
+          if (resolution.state === "conflict") {
+            setRecoveryComparison(
+              resolution.comparison?.status === "browser-new" ||
+                resolution.comparison?.status === "conflict"
+                ? resolution.comparison
+                : null
+            )
+            return
+          }
+          if (resolution.state === "restore-pending") return
+          if (resolution.comparison?.status === "empty") {
+            nextPublishAcknowledgementRef.current = "browser-new"
+          }
+          setRecoveryComparison(null)
+          setRecoveryError("")
+          activateCanvas(editor)
+        },
+        onError: (error) => {
+          transitionBootState("conflict")
+          setRecoveryError(errorMessage(error, "无法验证浏览器画布与本机安全副本"))
+        },
+      })
+
+      return () => {
+        if (!isCurrent()) return
+        mountGenerationRef.current += 1
+        unlistenRef.current?.()
+        unlistenRef.current = null
+        canvasActivatedRef.current = false
+        canvasFileHandlerRegisteredRef.current = false
+        editorRef.current = null
+        canvasCommandBridge.setRecoveryAvailability("pending")
+      }
+    },
+    [activateCanvas, transitionBootState]
+  )
+
+  const rehydrateCanvasVersions = useCallback((canvas: CanvasDocument) => {
+    const next = rehydrateRuntimeVersions(canvas)
+    versionsRef.current = next
+    setVersions(next)
+  }, [])
+
+  const restoreAdapter = useMemo(
+    () => ({
+      parseCanvas: (canvas: CanvasDocument) => {
+        const editor = editorRef.current
+        if (!editor) throw new Error("画布尚未准备完成")
+        return parseCanvasForEditor(editor, canvas)
+      },
+      loadParsedCanvas: (snapshot: ReturnType<typeof parseCanvasForEditor>) => {
+        const editor = editorRef.current
+        if (!editor) throw new Error("画布尚未准备完成")
+        editor.loadSnapshot(snapshot)
+      },
+      clearHistory: () => {
+        editorRef.current?.clearHistory()
+      },
+      captureRevision: async () => {
+        const editor = editorRef.current
+        if (!editor) throw new Error("画布尚未准备完成")
+        return (await captureBrowserCanvas(editor, versionsRef.current)).revision
+      },
+      rehydrateVersions: rehydrateCanvasVersions,
+    }),
+    [rehydrateCanvasVersions]
+  )
+
+  const finishRecovery = useCallback(
+    (revision: string) => {
+      const editor = editorRef.current
+      if (!editor) throw new Error("画布尚未准备完成")
+      serverRevisionRef.current = revision
+      setCanvasRevision(revision)
+      setPendingRestore(null)
+      setRecoveryComparison(null)
+      setRecoveryError("")
+      setBackupStatusError("")
+      transitionBootState("ready")
+      activateCanvas(editor)
+    },
+    [activateCanvas, transitionBootState]
+  )
+
+  const useBrowserRecovery = useCallback(async () => {
+    const captured = untouchedCaptureRef.current
+    const comparison = recoveryComparison
+    if (!captured || !comparison) throw new Error("浏览器画布快照不可用")
+    setRecoveryBusyAction("use-browser")
+    try {
+      const state = await canvasBackupApiClient.publish({
+        browser: captured.browser,
+        baseRevision: comparison.serverRevision,
+        acknowledgement:
+          comparison.status === "browser-new" ? "browser-new" : "browser-wins",
+      })
+      finishRecovery(state.revision)
+    } finally {
+      setRecoveryBusyAction(null)
+    }
+  }, [finishRecovery, recoveryComparison])
+
+  const useServerRecovery = useCallback(async () => {
+    const editor = editorRef.current
+    if (!editor) throw new Error("画布尚未准备完成")
+    setRecoveryBusyAction("use-server")
+    try {
+      const { state, pendingRestore: pending } =
+        await canvasBackupApiClient.getState()
+      if (pending) {
+        setPendingRestore(pending)
+        transitionBootState("restore-pending")
+        throw new Error("检测到未完成的恢复，请先继续或回滚")
+      }
+      if (!state) throw new Error("本机安全副本不可用")
+      const result = await loadStoredServerCanvasWithSafety({
+        api: canvasBackupApiClient,
+        serverState: state,
+        captureBrowser: () =>
+          captureBrowserCanvas(editor, versionsRef.current),
+        adapter: restoreAdapter,
+      })
+      finishRecovery(result.revision)
+    } finally {
+      setRecoveryBusyAction(null)
+    }
+  }, [finishRecovery, restoreAdapter, transitionBootState])
+
+  const runPendingRecovery = useCallback(
+    async (action: "continue" | "rollback") => {
+      const pending = pendingRestore
+      if (!pending) throw new Error("没有可继续的恢复记录")
+      setRecoveryBusyAction(action)
+      try {
+        const restored = await resumeCanvasRestore({
+          api: canvasBackupApiClient,
+          journalId: pending.id,
+          action,
+          adapter: restoreAdapter,
+        })
+        finishRecovery(restored.revision)
+      } catch (error) {
+        const status = await canvasBackupApiClient
+          .getPendingRestore()
+          .catch(() => pending)
+        setPendingRestore(status)
+        throw error
+      } finally {
+        setRecoveryBusyAction(null)
+      }
+    },
+    [finishRecovery, pendingRestore, restoreAdapter]
+  )
+
+  const restoreFromBackup = useCallback<
+    CanvasBackupDialogOperations["restore"]
+  >(async (preview, options) => {
+    transitionBootState("restore-pending")
+    try {
+      const restored = await executeCanvasRestore({
+        api: canvasBackupApiClient,
+        preview,
+        adapter: restoreAdapter,
+        signal: options.signal,
+        onProgress: options.onProgress,
+      })
+      finishRecovery(restored.revision)
+      const editor = editorRef.current
+      if (editor) scheduleWorkspaceSave(editor, true)
+    } catch (error) {
+      const { state, pendingRestore: pending } = await canvasBackupApiClient
+        .getState()
+        .catch(() => ({ state: null, pendingRestore: null }))
+      setPendingRestore(pending)
+      if (state) {
+        serverRevisionRef.current = state.revision
+        setCanvasRevision(state.revision)
+      }
+      transitionBootState(pending ? "restore-pending" : "ready")
+      const editor = editorRef.current
+      if (!pending && editor) activateCanvas(editor)
+      throw error
+    }
+  }, [
+    activateCanvas,
+    finishRecovery,
+    restoreAdapter,
+    scheduleWorkspaceSave,
+    transitionBootState,
+  ])
+
+  const continueBackupRestore = useCallback<
+    CanvasBackupDialogOperations["continuePending"]
+  >(async (journal, options) => {
+    const restored = await resumeCanvasRestore({
+      api: canvasBackupApiClient,
+      journalId: journal.id,
+      action: "continue",
+      adapter: restoreAdapter,
+      onProgress: options.onProgress,
+    })
+    finishRecovery(restored.revision)
+  }, [finishRecovery, restoreAdapter])
+
+  const rollbackBackupRestore = useCallback<
+    CanvasBackupDialogOperations["rollbackPending"]
+  >(async (journal, options) => {
+    const restored = await resumeCanvasRestore({
+      api: canvasBackupApiClient,
+      journalId: journal.id,
+      action: "rollback",
+      adapter: restoreAdapter,
+      onProgress: options.onProgress,
+    })
+    finishRecovery(restored.revision)
+  }, [finishRecovery, restoreAdapter])
+
+  const createAndDownloadCurrentBackup = useCallback<
+    CanvasBackupDialogOperations["createAndDownload"]
+  >(async (_displayedRevision, signal) => {
+    const editor = editorRef.current
+    if (!editor || bootStateRef.current !== "ready") {
+      throw new CanvasRecoveryPendingError()
+    }
+    const epoch = readyEpochRef.current
+    const isCurrent = () =>
+      bootStateRef.current === "ready" &&
+      readyEpochRef.current === epoch &&
+      editorRef.current === editor
+    if (mirrorSaveTimerRef.current !== null) {
+      window.clearTimeout(mirrorSaveTimerRef.current)
+      mirrorSaveTimerRef.current = null
+    }
+    await mirrorQueueRef.current
+    return createCurrentCanvasManualBackup({
+      api: canvasBackupApiClient,
+      capture: () => captureBrowserCanvas(editor, versionsRef.current),
+      getServerRevision: () => serverRevisionRef.current,
+      getAcknowledgement: () => nextPublishAcknowledgementRef.current,
+      onPublished: (state) => {
+        nextPublishAcknowledgementRef.current = undefined
+        serverRevisionRef.current = state.revision
+        setCanvasRevision(state.revision)
+        setBackupStatusError("")
+      },
+      signal,
+      isCurrent,
+    })
+  }, [])
+
+  const backupDialogOperations = useMemo(
+    () =>
+      // The factory only stores these callbacks. Ref-backed editor state is
+      // read later inside user-triggered operations, never during render.
+      // eslint-disable-next-line react-hooks/refs
+      createCanvasBackupDialogOperations({
+        api: canvasBackupApiClient,
+        createAndDownload: createAndDownloadCurrentBackup,
+        restore: restoreFromBackup,
+        continuePending: continueBackupRestore,
+        rollbackPending: rollbackBackupRestore,
+      }),
+    [
+      continueBackupRestore,
+      createAndDownloadCurrentBackup,
+      restoreFromBackup,
+      rollbackBackupRestore,
+    ]
+  )
+
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || bootState !== "ready") return
+    persistRuntimeVersionsMetadata(editor, versions)
+  }, [bootState, versions])
 
   const handleCanvasPointerDownCapture = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -5131,6 +5655,7 @@ export function AiCanvas() {
               }
             },
             onOpenApiConfig: () => window.dispatchEvent(new Event("asui:open-api-config")),
+            onOpenBackup: () => setBackupOpen(true),
             slicingActive: Boolean(slicingSession),
             sliceResultCount,
             onToggleSlicing: () => void toggleSlicing(),
@@ -5181,6 +5706,84 @@ export function AiCanvas() {
           </Button>
         </div>
       )}
+      {recoveryError && !recoveryComparison && !pendingRestore && (
+        <div
+          className="canvas-backup-severe-alert"
+          role="alert"
+          aria-live="assertive"
+        >
+          <strong>画布安全校验失败</strong>
+          <p>{recoveryError}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+          >
+            重新载入并重试
+          </button>
+        </div>
+      )}
+      {(backupStatusError || workspacePersistenceError) &&
+        !recoveryError &&
+        bootState === "ready" && (
+          <div
+            className="canvas-backup-severe-alert"
+            role="alert"
+            aria-live="assertive"
+          >
+            <strong>本机安全副本需要处理</strong>
+            <p>{backupStatusError || workspacePersistenceError}</p>
+            <div className="canvas-backup-severe-alert__actions">
+              <button
+                type="button"
+                onClick={() => setBackupOpen(true)}
+              >
+                打开备份与恢复
+              </button>
+              <button
+                type="button"
+                className="canvas-backup-severe-alert__dismiss"
+                onClick={() => {
+                  setBackupStatusError("")
+                  setWorkspacePersistenceError("")
+                }}
+              >
+                暂时关闭
+              </button>
+            </div>
+          </div>
+        )}
+      {(bootState === "hydrating" || bootState === "comparing") && (
+        <div
+          className="canvas-boot-gate"
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+        >
+          <span className="canvas-boot-gate__spinner" aria-hidden="true" />
+          <strong>
+            {bootState === "hydrating"
+              ? "正在读取浏览器画布"
+              : "正在核对本机安全副本"}
+          </strong>
+          <span>核对完成前，画布编辑与自动保存保持暂停。</span>
+        </div>
+      )}
+      <CanvasRecoveryGate
+        comparison={recoveryComparison}
+        pendingRestore={pendingRestore}
+        busyAction={recoveryBusyAction}
+        onUseBrowser={useBrowserRecovery}
+        onUseServer={useServerRecovery}
+        onContinueRestore={() => runPendingRecovery("continue")}
+        onRollbackRestore={() => runPendingRecovery("rollback")}
+      />
+      <CanvasBackupDialog
+        open={backupOpen && Boolean(canvasRevision)}
+        revision={canvasRevision ?? "0".repeat(64)}
+        operations={backupDialogOperations}
+        pendingRestore={pendingRestore}
+        onClose={() => setBackupOpen(false)}
+      />
       {slicingSession && slicingViewportBounds && (
         <CanvasSlicingOverlay
           bounds={slicingViewportBounds}
@@ -5417,7 +6020,7 @@ export function AiCanvas() {
         />
       )}
     </main>
-      {CANVAS_AGENT_ENABLED && (
+      {CANVAS_AGENT_ENABLED && bootState === "ready" && (
         <CanvasAgentShell
           open={isCanvasAgentOpen}
           storyboardRequestKey={storyboardRequestKey}
@@ -5436,6 +6039,9 @@ export function AiCanvas() {
             }
           }}
           onImportImages={async (files) => {
+            if (bootStateRef.current !== "ready") {
+              throw new CanvasRecoveryPendingError()
+            }
             const editor = editorRef.current
             if (!editor) throw new Error("画布尚未准备完成")
             editor.markHistoryStoppingPoint("agent-import-images")
