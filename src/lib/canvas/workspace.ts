@@ -3,6 +3,8 @@
 import type { ImageVersion } from "./types"
 
 export const CANVAS_WORKSPACE_CHANGED_EVENT = "asui:canvas-workspace-changed"
+export const CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT =
+  "asui:canvas-workspace-persistence-error"
 
 const DATABASE_NAME = "asui-canvas-workspace"
 const DATABASE_VERSION = 1
@@ -43,21 +45,64 @@ type DirectoryPickerWindow = Window & {
   }) => Promise<WorkspaceDirectoryHandle>
 }
 
-export type CanvasWorkspaceInfo = {
+export type CanvasWorkspaceCapability =
+  | "native-browser"
+  | "server-dialog"
+  | "zip-only"
+
+export type CanvasWorkspaceOutcomeKind =
+  | "configured"
+  | "unconfigured"
+  | "cancelled"
+  | "permission-denied"
+  | "lost-permission"
+  | "unsupported"
+  | "error"
+
+export type CanvasWorkspaceOutcome = {
   supported: boolean
+  capability: CanvasWorkspaceCapability
+  outcome: CanvasWorkspaceOutcomeKind
   name?: string
   permission: PermissionState | "unsupported" | "unselected"
+  message?: string
 }
+
+export type CanvasWorkspaceInfo = CanvasWorkspaceOutcome
 
 type ServerWorkspaceInfo = {
   supported?: boolean
   configured?: boolean
+  capability?: CanvasWorkspaceCapability
+  outcome?: CanvasWorkspaceOutcomeKind | "saved"
   name?: string
   error?: string
 }
 
+export type CanvasWorkspacePersistenceErrorCode =
+  | "save-failed"
+  | "lost-permission"
+
+export type CanvasWorkspacePersistenceErrorDetail = {
+  code: CanvasWorkspacePersistenceErrorCode
+  message: string
+}
+
 let cachedHandle: WorkspaceDirectoryHandle | undefined
 let databasePromise: Promise<IDBDatabase> | undefined
+let lastPersistenceError:
+  | (CanvasWorkspacePersistenceErrorDetail & { reportedAt: number })
+  | undefined
+
+const PERSISTENCE_ERROR_DEDUPE_MS = 5_200
+
+const OUTCOME_MESSAGES: Partial<Record<CanvasWorkspaceOutcomeKind, string>> = {
+  cancelled: "已取消选择，原工作空间未更改",
+  "permission-denied": "未获得文件夹读写权限，原工作空间未更改",
+  "lost-permission": "工作空间权限已失效，请重新选择文件夹",
+  unsupported: "当前环境不支持文件夹直连，请使用 ZIP 导入或导出",
+  error: "工作空间选择失败，请重试",
+}
 
 function workspaceWindow() {
   return typeof window === "undefined" ? undefined : (window as DirectoryPickerWindow)
@@ -81,21 +126,17 @@ function openDatabase() {
 async function readStoredHandle() {
   if (cachedHandle) return cachedHandle
   if (!workspaceWindow() || !globalThis.indexedDB) return undefined
-  try {
-    const database = await openDatabase()
-    cachedHandle = await new Promise<WorkspaceDirectoryHandle | undefined>(
-      (resolve, reject) => {
-        const request = database
-          .transaction(HANDLE_STORE, "readonly")
-          .objectStore(HANDLE_STORE)
-          .get(ACTIVE_HANDLE_KEY)
-        request.onsuccess = () => resolve(request.result as WorkspaceDirectoryHandle | undefined)
-        request.onerror = () => reject(request.error)
-      }
-    )
-  } catch {
-    cachedHandle = undefined
-  }
+  const database = await openDatabase()
+  cachedHandle = await new Promise<WorkspaceDirectoryHandle | undefined>(
+    (resolve, reject) => {
+      const request = database
+        .transaction(HANDLE_STORE, "readonly")
+        .objectStore(HANDLE_STORE)
+        .get(ACTIVE_HANDLE_KEY)
+      request.onsuccess = () => resolve(request.result as WorkspaceDirectoryHandle | undefined)
+      request.onerror = () => reject(request.error)
+    }
+  )
   return cachedHandle
 }
 
@@ -118,7 +159,7 @@ async function readPermission(handle: WorkspaceDirectoryHandle) {
 }
 
 export function isCanvasWorkspaceSupported() {
-  return Boolean(workspaceWindow())
+  return nativeWorkspaceSupported()
 }
 
 function nativeWorkspaceSupported() {
@@ -127,63 +168,177 @@ function nativeWorkspaceSupported() {
 
 async function serverWorkspaceInfo() {
   const response = await fetch("/api/canvas-workspace", { cache: "no-store" })
-  const payload = (await response.json()) as ServerWorkspaceInfo
+  const payload = (await response.json().catch(() => ({}))) as ServerWorkspaceInfo
   if (!response.ok) throw new Error(payload.error ?? "无法读取本地工作空间")
   return payload
 }
 
-export async function getCanvasWorkspaceInfo(): Promise<CanvasWorkspaceInfo> {
-  if (nativeWorkspaceSupported()) {
-    const handle = await readStoredHandle()
-    if (handle) {
-      return {
-        supported: true,
-        name: handle.name,
-        permission: await readPermission(handle),
-      }
-    }
-  }
-  try {
-    const server = await serverWorkspaceInfo()
-    return {
-      supported: Boolean(server.supported),
-      name: server.name,
-      permission: server.configured ? "granted" : "unselected",
-    }
-  } catch {
-    return { supported: false, permission: "unsupported" }
+function outcome(
+  capability: CanvasWorkspaceCapability,
+  outcomeKind: CanvasWorkspaceOutcomeKind,
+  values: Partial<Omit<CanvasWorkspaceOutcome, "capability" | "outcome">> = {}
+): CanvasWorkspaceOutcome {
+  return {
+    supported: capability !== "zip-only",
+    capability,
+    outcome: outcomeKind,
+    permission:
+      outcomeKind === "configured"
+        ? "granted"
+        : outcomeKind === "permission-denied" || outcomeKind === "lost-permission"
+          ? "denied"
+          : capability === "zip-only"
+            ? "unsupported"
+            : "unselected",
+    message: OUTCOME_MESSAGES[outcomeKind],
+    ...values,
   }
 }
 
-export async function chooseCanvasWorkspace() {
+function normalizedServerOutcome(server: ServerWorkspaceInfo): CanvasWorkspaceOutcome {
+  const capability =
+    server.capability ?? (server.supported ? "server-dialog" : "zip-only")
+  if (server.configured) {
+    return outcome(capability, "configured", { name: server.name })
+  }
+  const outcomeKind =
+    server.outcome === "saved" || !server.outcome
+      ? server.supported
+        ? "unconfigured"
+        : "unsupported"
+      : server.outcome
+  return outcome(capability, outcomeKind, {
+    message: server.error ?? OUTCOME_MESSAGES[outcomeKind],
+  })
+}
+
+function pickerFailure(error: unknown): CanvasWorkspaceOutcome {
+  const name = error instanceof Error ? error.name : ""
+  if (name === "AbortError") {
+    return outcome("native-browser", "cancelled")
+  }
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    return outcome("native-browser", "permission-denied")
+  }
+  return outcome("native-browser", "error")
+}
+
+export async function getCanvasWorkspaceInfo(): Promise<CanvasWorkspaceInfo> {
+  if (nativeWorkspaceSupported()) {
+    try {
+      const handle = await readStoredHandle()
+      if (!handle) return outcome("native-browser", "unconfigured")
+      const permission = await readPermission(handle)
+      if (permission === "granted") {
+        return outcome("native-browser", "configured", {
+          name: handle.name,
+          permission,
+        })
+      }
+      return outcome("native-browser", "lost-permission", {
+        name: handle.name,
+        permission,
+      })
+    } catch {
+      return outcome("native-browser", "error", {
+        message: "无法读取已保存的工作空间权限",
+      })
+    }
+  }
+  try {
+    return normalizedServerOutcome(await serverWorkspaceInfo())
+  } catch {
+    return outcome("zip-only", "error", {
+      message: "无法读取本地工作空间状态，请使用 ZIP 导入或导出",
+    })
+  }
+}
+
+export async function chooseCanvasWorkspace(): Promise<CanvasWorkspaceOutcome> {
   const picker = workspaceWindow()?.showDirectoryPicker
   if (picker && globalThis.indexedDB) {
-    const handle = await picker({
-      id: "asui-canvas-workspace",
-      mode: "readwrite",
-      startIn: "documents",
-    })
-    const permission = await readPermission(handle)
-    if (permission !== "granted") {
-      const requested = await handle.requestPermission?.({ mode: "readwrite" })
-      if (requested !== "granted") throw new Error("未获得工作空间文件夹的读写权限")
+    try {
+      const handle = await picker({
+        id: "asui-canvas-workspace",
+        mode: "readwrite",
+        startIn: "documents",
+      })
+      let permission = await readPermission(handle)
+      if (permission !== "granted") {
+        permission =
+          (await handle.requestPermission?.({ mode: "readwrite" })) ?? permission
+      }
+      if (permission !== "granted") {
+        return outcome("native-browser", "permission-denied", { permission })
+      }
+      await storeHandle(handle)
+      window.dispatchEvent(new CustomEvent(CANVAS_WORKSPACE_CHANGED_EVENT))
+      return outcome("native-browser", "configured", {
+        name: handle.name,
+        permission,
+      })
+    } catch (error) {
+      return pickerFailure(error)
     }
-    await storeHandle(handle)
-    window.dispatchEvent(new CustomEvent(CANVAS_WORKSPACE_CHANGED_EVENT))
-    return { supported: true, name: handle.name, permission: "granted" } satisfies CanvasWorkspaceInfo
   }
 
-  const response = await fetch("/api/canvas-workspace", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "choose" }),
-  })
-  const payload = (await response.json()) as ServerWorkspaceInfo
-  if (!response.ok || !payload.configured) {
-    throw new Error(payload.error ?? "工作空间选择失败")
+  try {
+    const server = normalizedServerOutcome(await serverWorkspaceInfo())
+    if (server.capability !== "server-dialog" || !server.supported) {
+      return outcome("zip-only", "unsupported", { name: server.name })
+    }
+    const response = await fetch("/api/canvas-workspace", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "choose" }),
+    })
+    const payload = (await response.json().catch(() => ({}))) as ServerWorkspaceInfo
+    if (!response.ok || !payload.configured) {
+      const result = normalizedServerOutcome({
+        ...payload,
+        supported: true,
+        capability: "server-dialog",
+      })
+      return result.outcome === "unconfigured"
+        ? outcome("server-dialog", "error")
+        : result
+    }
+    window.dispatchEvent(new CustomEvent(CANVAS_WORKSPACE_CHANGED_EVENT))
+    return outcome("server-dialog", "configured", { name: payload.name })
+  } catch {
+    return outcome("zip-only", "error", {
+      message: "工作空间选择失败，请使用 ZIP 导入或导出",
+    })
   }
-  window.dispatchEvent(new CustomEvent(CANVAS_WORKSPACE_CHANGED_EVENT))
-  return { supported: true, name: payload.name, permission: "granted" } satisfies CanvasWorkspaceInfo
+}
+
+export function notifyCanvasWorkspacePersistenceError(
+  code: CanvasWorkspacePersistenceErrorCode
+) {
+  if (!workspaceWindow()) return false
+  const detail: CanvasWorkspacePersistenceErrorDetail = {
+    code,
+    message:
+      code === "lost-permission"
+        ? "工作空间权限已失效，请重新选择文件夹"
+        : "画布未能保存到工作空间，请检查文件夹权限后重试",
+  }
+  const now = Date.now()
+  if (
+    lastPersistenceError?.code === detail.code &&
+    lastPersistenceError.message === detail.message &&
+    now - lastPersistenceError.reportedAt < PERSISTENCE_ERROR_DEDUPE_MS
+  ) {
+    return false
+  }
+  lastPersistenceError = { ...detail, reportedAt: now }
+  window.dispatchEvent(
+    new CustomEvent<CanvasWorkspacePersistenceErrorDetail>(
+      CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT,
+      { detail }
+    )
+  )
+  return true
 }
 
 export function safeWorkspaceFileName(value: string, fallback: string) {
@@ -229,10 +384,76 @@ export async function writeWorkspaceFileToHandle(
   await writable.close()
 }
 
-async function authorizedWorkspaceHandle() {
+type NativeWorkspaceAccess =
+  | { state: "not-native" }
+  | { state: "unconfigured" }
+  | { state: "lost-permission" }
+  | { state: "configured"; handle: WorkspaceDirectoryHandle }
+
+type WorkspaceWriteOutcome =
+  | { outcome: "saved" }
+  | { outcome: "unconfigured" }
+  | { outcome: "lost-permission" }
+  | { outcome: "error" }
+
+async function nativeWorkspaceAccess(): Promise<NativeWorkspaceAccess> {
+  if (!nativeWorkspaceSupported()) return { state: "not-native" }
   const handle = await readStoredHandle()
-  if (!handle || (await readPermission(handle)) !== "granted") return undefined
-  return handle
+  if (!handle) return { state: "unconfigured" }
+  if ((await readPermission(handle)) !== "granted") {
+    return { state: "lost-permission" }
+  }
+  return { state: "configured", handle }
+}
+
+async function postWorkspaceWrite(input: Record<string, unknown>): Promise<WorkspaceWriteOutcome> {
+  try {
+    const response = await fetch("/api/canvas-workspace", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    })
+    const payload = (await response.json().catch(() => ({}))) as ServerWorkspaceInfo
+    if (response.ok) return { outcome: "saved" }
+    if (payload.outcome === "lost-permission") {
+      return { outcome: "lost-permission" }
+    }
+    if (
+      response.status === 409 &&
+      (payload.outcome === "unconfigured" || payload.outcome === "unsupported")
+    ) {
+      return { outcome: "unconfigured" }
+    }
+    return { outcome: "error" }
+  } catch {
+    return { outcome: "error" }
+  }
+}
+
+async function writeCanvasWorkspaceFileOutcome(
+  directories: string[],
+  fileName: string,
+  data: Blob | string
+): Promise<WorkspaceWriteOutcome> {
+  try {
+    const access = await nativeWorkspaceAccess()
+    if (access.state === "configured") {
+      await writeWorkspaceFileToHandle(access.handle, directories, fileName, data)
+      return { outcome: "saved" }
+    }
+    if (access.state === "lost-permission") return { outcome: "lost-permission" }
+    if (access.state === "unconfigured" || typeof data !== "string") {
+      return { outcome: "unconfigured" }
+    }
+    return postWorkspaceWrite({
+      action: "write-text",
+      directories,
+      fileName,
+      content: data,
+    })
+  } catch {
+    return { outcome: "error" }
+  }
 }
 
 export async function writeCanvasWorkspaceFile(
@@ -240,27 +461,22 @@ export async function writeCanvasWorkspaceFile(
   fileName: string,
   data: Blob | string
 ) {
-  const handle = await authorizedWorkspaceHandle()
-  if (handle) {
-    await writeWorkspaceFileToHandle(handle, directories, fileName, data)
-    return true
+  const result = await writeCanvasWorkspaceFileOutcome(directories, fileName, data)
+  if (result.outcome === "error") throw new Error("工作空间文件保存失败")
+  if (result.outcome === "lost-permission") {
+    throw new Error("工作空间权限已失效")
   }
-  if (typeof data !== "string") return false
-  const response = await fetch("/api/canvas-workspace", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      action: "write-text",
-      directories,
-      fileName,
-      content: data,
-    }),
-  })
-  return response.ok
+  return result.outcome === "saved"
 }
 
 export async function persistCanvasDocumentToWorkspace(content: string) {
-  return writeCanvasWorkspaceFile([], "canvas.tldr", content)
+  const result = await writeCanvasWorkspaceFileOutcome([], "canvas.tldr", content)
+  if (result.outcome === "error") {
+    notifyCanvasWorkspacePersistenceError("save-failed")
+  } else if (result.outcome === "lost-permission") {
+    notifyCanvasWorkspacePersistenceError("lost-permission")
+  }
+  return result.outcome === "saved"
 }
 
 export async function persistCanvasTextToWorkspace(
@@ -283,40 +499,45 @@ async function sourceBlob(src: string) {
 }
 
 export async function persistImageVersionToWorkspace(version: ImageVersion) {
-  const handle = await authorizedWorkspaceHandle()
-  if (handle) {
+  const access = await nativeWorkspaceAccess()
+  if (access.state === "configured") {
     const blob = await sourceBlob(version.src)
     const extension = workspaceExtensionForMimeType(blob.type)
     const fileName = `${safeWorkspaceFileName(version.versionId, "image")}.${extension}`
-    await writeWorkspaceFileToHandle(handle, ["images"], fileName, blob)
+    await writeWorkspaceFileToHandle(access.handle, ["images"], fileName, blob)
     return true
   }
-  const response = await fetch("/api/canvas-workspace", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+  if (access.state === "lost-permission") throw new Error("工作空间权限已失效")
+  if (access.state === "unconfigured") return false
+  const result = await postWorkspaceWrite({
       action: "write-asset",
       kind: "image",
       id: version.versionId,
       src: version.src,
-    }),
   })
-  return response.ok
+  if (result.outcome === "error") throw new Error("工作空间图片保存失败")
+  if (result.outcome === "lost-permission") throw new Error("工作空间权限已失效")
+  return result.outcome === "saved"
 }
 
 export async function persistVideoToWorkspace(src: string, id: string) {
-  const handle = await authorizedWorkspaceHandle()
-  if (handle) {
+  const access = await nativeWorkspaceAccess()
+  if (access.state === "configured") {
     const blob = await sourceBlob(src)
     const extension = workspaceExtensionForMimeType(blob.type || "video/mp4")
     const fileName = `${safeWorkspaceFileName(id, "video")}.${extension}`
-    await writeWorkspaceFileToHandle(handle, ["videos"], fileName, blob)
+    await writeWorkspaceFileToHandle(access.handle, ["videos"], fileName, blob)
     return true
   }
-  const response = await fetch("/api/canvas-workspace", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "write-asset", kind: "video", id, src }),
+  if (access.state === "lost-permission") throw new Error("工作空间权限已失效")
+  if (access.state === "unconfigured") return false
+  const result = await postWorkspaceWrite({
+    action: "write-asset",
+    kind: "video",
+    id,
+    src,
   })
-  return response.ok
+  if (result.outcome === "error") throw new Error("工作空间视频保存失败")
+  if (result.outcome === "lost-permission") throw new Error("工作空间权限已失效")
+  return result.outcome === "saved"
 }

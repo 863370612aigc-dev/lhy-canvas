@@ -1,12 +1,20 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
+  CANVAS_WORKSPACE_CHANGED_EVENT,
+  CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT,
   safeWorkspaceFileName,
   workspaceExtensionForMimeType,
   writeWorkspaceFileToHandle,
   type WorkspaceDirectoryHandle,
   type WorkspaceWritable,
 } from "./workspace"
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.resetModules()
+})
 
 class MemoryWritable implements WorkspaceWritable {
   constructor(private readonly commit: (value: Blob | string) => void) {}
@@ -44,6 +52,62 @@ class MemoryDirectory implements WorkspaceDirectoryHandle {
   }
 }
 
+function permissionHandle(
+  name: string,
+  queryPermission: PermissionState = "granted",
+  requestPermission: PermissionState = queryPermission
+): WorkspaceDirectoryHandle {
+  return {
+    kind: "directory",
+    name,
+    getDirectoryHandle: vi.fn(),
+    getFileHandle: vi.fn(),
+    queryPermission: vi.fn(async () => queryPermission),
+    requestPermission: vi.fn(async () => requestPermission),
+  }
+}
+
+function asyncRequest<T>(result: T) {
+  const request: {
+    result: T
+    onsuccess?: () => void
+    onerror?: () => void
+    onupgradeneeded?: () => void
+    error?: Error
+  } = { result }
+  queueMicrotask(() => request.onsuccess?.())
+  return request
+}
+
+function installNativeBrowser(options: {
+  picker: () => Promise<WorkspaceDirectoryHandle>
+  storedHandle?: WorkspaceDirectoryHandle
+}) {
+  let storedHandle = options.storedHandle
+  const store = {
+    get: vi.fn(() => asyncRequest(storedHandle)),
+    put: vi.fn((handle: WorkspaceDirectoryHandle) => {
+      storedHandle = handle
+      return asyncRequest(undefined)
+    }),
+  }
+  const database = {
+    objectStoreNames: { contains: () => true },
+    transaction: vi.fn(() => ({ objectStore: () => store })),
+  }
+  const browserWindow = Object.assign(new EventTarget(), {
+    showDirectoryPicker: vi.fn(options.picker),
+  })
+  vi.stubGlobal("window", browserWindow)
+  vi.stubGlobal("indexedDB", {
+    open: vi.fn(() => asyncRequest(database)),
+  })
+  return {
+    browserWindow,
+    getStoredHandle: () => storedHandle,
+  }
+}
+
 describe("canvas workspace", () => {
   it("normalizes unsafe file names without losing readable labels", () => {
     expect(safeWorkspaceFileName('任务 01: "春日/封面"', "note")).toBe(
@@ -70,5 +134,182 @@ describe("canvas workspace", () => {
     const assets = root.directories.get("generated-assets")
     const images = assets?.directories.get("images")
     expect(images?.files.get("result-01.png")).toBe("png-data")
+  })
+
+  it("prioritizes the native browser picker and persists the granted handle", async () => {
+    vi.resetModules()
+    const selected = permissionHandle("中文 工作空间")
+    const browser = installNativeBrowser({ picker: async () => selected })
+    const fetchMock = vi.fn(() => {
+      throw new Error("server picker must not be called")
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    const workspace = await import("./workspace")
+    const changes = vi.fn()
+    browser.browserWindow.addEventListener(CANVAS_WORKSPACE_CHANGED_EVENT, changes)
+
+    const outcome = await workspace.chooseCanvasWorkspace()
+
+    expect(outcome).toMatchObject({
+      capability: "native-browser",
+      outcome: "configured",
+      name: "中文 工作空间",
+      permission: "granted",
+    })
+    expect(browser.getStoredHandle()).toBe(selected)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(changes).toHaveBeenCalledTimes(1)
+  })
+
+  it("returns a typed cancellation and keeps the prior native handle", async () => {
+    vi.resetModules()
+    const previous = permissionHandle("已有工作空间")
+    const cancelled = new Error("cancelled")
+    cancelled.name = "AbortError"
+    const browser = installNativeBrowser({
+      storedHandle: previous,
+      picker: async () => Promise.reject(cancelled),
+    })
+    const workspace = await import("./workspace")
+
+    const outcome = await workspace.chooseCanvasWorkspace()
+    const current = await workspace.getCanvasWorkspaceInfo()
+
+    expect(outcome).toMatchObject({
+      capability: "native-browser",
+      outcome: "cancelled",
+    })
+    expect(browser.getStoredHandle()).toBe(previous)
+    expect(current).toMatchObject({
+      outcome: "configured",
+      name: "已有工作空间",
+    })
+  })
+
+  it("returns permission-denied without replacing the prior native handle", async () => {
+    vi.resetModules()
+    const previous = permissionHandle("已有工作空间")
+    const denied = permissionHandle("拒绝的工作空间", "prompt", "denied")
+    const browser = installNativeBrowser({
+      storedHandle: previous,
+      picker: async () => denied,
+    })
+    const workspace = await import("./workspace")
+
+    const outcome = await workspace.chooseCanvasWorkspace()
+
+    expect(outcome).toMatchObject({
+      capability: "native-browser",
+      outcome: "permission-denied",
+      permission: "denied",
+    })
+    expect(browser.getStoredHandle()).toBe(previous)
+  })
+
+  it("reports a saved handle with revoked permission as lost-permission", async () => {
+    vi.resetModules()
+    installNativeBrowser({
+      storedHandle: permissionHandle("失效工作空间", "denied"),
+      picker: async () => permissionHandle("unused"),
+    })
+    const workspace = await import("./workspace")
+
+    await expect(workspace.getCanvasWorkspaceInfo()).resolves.toMatchObject({
+      capability: "native-browser",
+      outcome: "lost-permission",
+      name: "失效工作空间",
+      permission: "denied",
+    })
+  })
+
+  it("uses an accurate zip-only outcome when no browser or server picker exists", async () => {
+    vi.resetModules()
+    vi.stubGlobal("window", new EventTarget())
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          supported: false,
+          configured: false,
+          capability: "zip-only",
+          outcome: "unsupported",
+        })
+      )
+    )
+    const workspace = await import("./workspace")
+
+    const outcome = await workspace.chooseCanvasWorkspace()
+
+    expect(workspace.isCanvasWorkspaceSupported()).toBe(false)
+    expect(outcome).toMatchObject({
+      capability: "zip-only",
+      outcome: "unsupported",
+      permission: "unsupported",
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({ cache: "no-store" })
+  })
+
+  it("distinguishes an unavailable status service from unsupported capability", async () => {
+    vi.resetModules()
+    vi.stubGlobal("window", new EventTarget())
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("offline"))))
+    const workspace = await import("./workspace")
+
+    await expect(workspace.getCanvasWorkspaceInfo()).resolves.toMatchObject({
+      capability: "zip-only",
+      outcome: "error",
+      permission: "unsupported",
+      message: "无法读取本地工作空间状态，请使用 ZIP 导入或导出",
+    })
+  })
+
+  it("returns a typed picker error without erasing the previous handle", async () => {
+    vi.resetModules()
+    const previous = permissionHandle("已有工作空间")
+    const browser = installNativeBrowser({
+      storedHandle: previous,
+      picker: async () => Promise.reject(new Error("picker crashed")),
+    })
+    const workspace = await import("./workspace")
+
+    const outcome = await workspace.chooseCanvasWorkspace()
+
+    expect(outcome).toMatchObject({
+      capability: "native-browser",
+      outcome: "error",
+    })
+    expect(outcome.message).toBe("工作空间选择失败，请重试")
+    expect(browser.getStoredHandle()).toBe(previous)
+  })
+
+  it("surfaces and de-duplicates canvas persistence failures", async () => {
+    vi.resetModules()
+    const browserWindow = new EventTarget()
+    vi.stubGlobal("window", browserWindow)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { outcome: "error", error: "磁盘不可写" },
+          { status: 500 }
+        )
+      )
+    )
+    const workspace = await import("./workspace")
+    const errors = vi.fn()
+    browserWindow.addEventListener(
+      CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT,
+      errors
+    )
+
+    await workspace.persistCanvasDocumentToWorkspace("canvas-1")
+    await workspace.persistCanvasDocumentToWorkspace("canvas-2")
+
+    expect(errors).toHaveBeenCalledTimes(1)
+    expect((errors.mock.calls[0]?.[0] as CustomEvent).detail).toMatchObject({
+      code: "save-failed",
+      message: "画布未能保存到工作空间，请检查文件夹权限后重试",
+    })
   })
 })

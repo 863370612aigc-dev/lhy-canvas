@@ -1,9 +1,12 @@
 import { execFile } from "node:child_process"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { basename, join, resolve } from "node:path"
+import { constants } from "node:fs"
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import { basename, isAbsolute, join, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { z } from "zod"
+
+import { readCanvasAssetUrl } from "../../../lib/canvas/asset-storage"
 
 export const runtime = "nodejs"
 
@@ -27,6 +30,13 @@ const requestSchema = z.discriminatedUnion("action", [
 ])
 
 type WorkspaceConfig = { path: string }
+type ServerWorkspaceCapability = "server-dialog" | "zip-only"
+type SavedWorkspaceConfig =
+  | { state: "missing" }
+  | { state: "lost-permission" }
+  | { state: "configured"; path: string }
+
+const workspaceConfigSchema = z.object({ path: z.string().trim().min(1) }).strict()
 
 function safeFilePart(value: string, fallback: string) {
   return (
@@ -39,12 +49,33 @@ function safeFilePart(value: string, fallback: string) {
   )
 }
 
-async function readConfig() {
+async function readConfig(): Promise<WorkspaceConfig | undefined> {
   try {
-    return JSON.parse(await readFile(configPath(), "utf8")) as WorkspaceConfig
+    const parsed = workspaceConfigSchema.safeParse(
+      JSON.parse(await readFile(configPath(), "utf8"))
+    )
+    return parsed.success ? parsed.data : undefined
   } catch {
     return undefined
   }
+}
+
+async function validatedConfig(): Promise<SavedWorkspaceConfig> {
+  const config = await readConfig()
+  if (!config) return { state: "missing" }
+  if (!isAbsolute(config.path)) return { state: "lost-permission" }
+  try {
+    const details = await stat(config.path)
+    if (!details.isDirectory()) return { state: "lost-permission" }
+    await access(config.path, constants.R_OK | constants.W_OK)
+    return { state: "configured", path: config.path }
+  } catch {
+    return { state: "lost-permission" }
+  }
+}
+
+function serverCapability(): ServerWorkspaceCapability {
+  return process.platform === "darwin" ? "server-dialog" : "zip-only"
 }
 
 async function saveConfig(path: string) {
@@ -60,8 +91,11 @@ async function chooseDirectory() {
     "-e",
     'POSIX path of (choose folder with prompt "选择 ASUI 无限画布工作空间")',
   ])
-  const path = resolve(stdout.trim())
-  if (!path) throw new Error("没有选择工作空间文件夹")
+  const selected = stdout.trim()
+  if (!selected) throw Object.assign(new Error("没有选择工作空间文件夹"), {
+    name: "AbortError",
+  })
+  const path = resolve(selected)
   await mkdir(path, { recursive: true })
   await Promise.all([
     mkdir(join(path, "images"), { recursive: true }),
@@ -86,13 +120,12 @@ function parseDataUrl(src: string) {
   }
 }
 
-async function readAsset(src: string) {
+async function readWorkspaceAsset(src: string) {
   const data = parseDataUrl(src)
   if (data) return data
   if (src.startsWith("/canvas-assets/")) {
-    const fileName = basename(src)
-    const path = join(process.cwd(), "public", "canvas-assets", fileName)
-    return { bytes: await readFile(path), mimeType: fileName.split(".").at(-1) ?? "bin" }
+    const asset = await readCanvasAssetUrl(src)
+    return { bytes: asset.bytes, mimeType: asset.mimeType }
   }
   if (!/^https?:\/\//i.test(src)) throw new Error("不支持的工作空间资产来源")
   const response = await fetch(src)
@@ -113,11 +146,30 @@ function extensionForAsset(kind: "image" | "video", mimeType: string) {
 }
 
 export async function GET() {
-  const config = await readConfig()
+  const capability = serverCapability()
+  const config = await validatedConfig()
+  if (config.state === "configured") {
+    return Response.json({
+      supported: capability === "server-dialog",
+      configured: true,
+      capability,
+      outcome: "configured",
+      name: basename(config.path),
+    })
+  }
+  if (config.state === "lost-permission") {
+    return Response.json({
+      supported: capability === "server-dialog",
+      configured: false,
+      capability,
+      outcome: "lost-permission",
+    })
+  }
   return Response.json({
-    supported: process.platform === "darwin",
-    configured: Boolean(config?.path),
-    name: config?.path ? basename(config.path) : undefined,
+    supported: capability === "server-dialog",
+    configured: false,
+    capability,
+    outcome: capability === "server-dialog" ? "unconfigured" : "unsupported",
   })
 }
 
@@ -125,13 +177,40 @@ export async function POST(request: Request) {
   try {
     const input = requestSchema.parse(await request.json())
     if (input.action === "choose") {
+      if (serverCapability() !== "server-dialog") {
+        return Response.json(
+          {
+            supported: false,
+            configured: false,
+            capability: "zip-only",
+            outcome: "unsupported",
+            error: "当前系统不提供服务器文件夹选择，请使用浏览器文件夹选择或 ZIP 导入导出",
+          },
+          { status: 409 }
+        )
+      }
       const path = await chooseDirectory()
-      return Response.json({ supported: true, configured: true, name: basename(path) })
+      return Response.json({
+        supported: true,
+        configured: true,
+        capability: "server-dialog",
+        outcome: "configured",
+        name: basename(path),
+      })
     }
 
-    const config = await readConfig()
-    if (!config?.path) {
-      return Response.json({ error: "请先选择工作空间文件夹" }, { status: 409 })
+    const config = await validatedConfig()
+    if (config.state === "missing") {
+      return Response.json(
+        { outcome: "unconfigured", error: "请先选择工作空间文件夹" },
+        { status: 409 }
+      )
+    }
+    if (config.state === "lost-permission") {
+      return Response.json(
+        { outcome: "lost-permission", error: "已保存的工作空间不可用，请重新选择" },
+        { status: 409 }
+      )
     }
 
     if (input.action === "write-text") {
@@ -148,7 +227,7 @@ export async function POST(request: Request) {
       return Response.json({ saved: true })
     }
 
-    const asset = await readAsset(input.src)
+    const asset = await readWorkspaceAsset(input.src)
     const directory = join(config.path, input.kind === "image" ? "images" : "videos")
     const extension = extensionForAsset(input.kind, asset.mimeType)
     await mkdir(directory, { recursive: true })
@@ -159,9 +238,15 @@ export async function POST(request: Request) {
     return Response.json({ saved: true })
   } catch (error) {
     const message = error instanceof Error ? error.message : "工作空间操作失败"
-    const cancelled = /User canceled|(-128)/i.test(message)
+    const cancelled =
+      (error instanceof Error && error.name === "AbortError") ||
+      /User canceled|(-128)/i.test(message)
     return Response.json(
-      { error: cancelled ? "已取消选择工作空间" : message },
+      {
+        capability: serverCapability(),
+        outcome: cancelled ? "cancelled" : "error",
+        error: cancelled ? "已取消选择工作空间" : "工作空间操作失败，请检查权限后重试",
+      },
       { status: cancelled ? 409 : 500 }
     )
   }
