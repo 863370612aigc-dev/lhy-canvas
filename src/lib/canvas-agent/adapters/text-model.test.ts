@@ -1,6 +1,25 @@
-import { describe, expect, it, vi } from "vitest"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { persistCanvasAsset } from "../../canvas/asset-storage"
+import {
+  cleanupAssetResolutionFixtures,
+  createAssetResolutionFixture,
+  createBrokenAssetDataRoot,
+} from "../../canvas/asset-storage.test-support"
 import { createTextModelAdapter } from "./text-model"
+
+const roots: string[] = []
+
+afterEach(async () => {
+  delete process.env.LHY_CANVAS_DATA_DIR
+  await cleanupAssetResolutionFixtures()
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))
+  )
+})
 
 describe("text model adapter", () => {
   it("requests structured JSON output from OpenRouter", async () => {
@@ -387,6 +406,184 @@ describe("text model adapter", () => {
       src: "/canvas-assets/imported-image.png",
       mimeType: "image/png",
     })
+  })
+
+  it("resolves a private canvas image with the default shared resolver", async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), "lhy-text-model-private-"))
+    roots.push(dataRoot)
+    process.env.LHY_CANVAS_DATA_DIR = dataRoot
+    const stored = await persistCanvasAsset(
+      {
+        bytes: Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlOIAAAAASUVORK5CYII=",
+          "base64"
+        ),
+        kind: "image",
+        mimeType: "image/png",
+      },
+      { dataRoot, repositoryRoot: process.cwd() }
+    )
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ content: string | Array<{ image_url?: { url: string } }> }>
+      }
+      const content = body.messages.at(-1)?.content
+      expect(Array.isArray(content)).toBe(true)
+      expect((content as Array<{ image_url?: { url: string } }>)[1].image_url?.url)
+        .toMatch(/^data:image\/png;base64,/)
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({
+          message: "done",
+          summary: "done",
+          normalizedInstruction: "continue",
+          intent: "image",
+        }) } }],
+      })
+    })
+    const adapter = createTextModelAdapter({ fetchImpl })
+
+    await adapter.interpret(
+      {
+        userInstruction: "continue",
+        context: {
+          id: "private-context",
+          createdAt: "2026-08-12T00:00:00.000Z",
+          scope: "selection",
+          selectedNodeId: "private-image",
+          sourceNode: {
+            id: "private-image",
+            kind: "image",
+            bounds: { x: 0, y: 0, w: 1, h: 1 },
+            media: {
+              referenceType: "url",
+              mediaType: "image",
+              src: stored.url,
+              mimeType: "image/png",
+            },
+            referenceIds: [],
+          },
+          annotations: [],
+          connectedNodes: [],
+          references: [],
+        },
+      },
+      { baseUrl: "https://example.test/v1", apiKey: "secret", model: "model" }
+    )
+  })
+
+  it("resolves real private-first and legacy fallback bytes with the default resolver", async () => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlOIAAAAASUVORK5CYII=",
+      "base64"
+    )
+    const fixture = await createAssetResolutionFixture({
+      privateBytes: Buffer.concat([png, Buffer.from("text-private")]),
+      legacyCollisionBytes: Buffer.concat([png, Buffer.from("text-collision")]),
+      legacyOnlyBytes: Buffer.concat([png, Buffer.from("text-legacy")]),
+      testName: "text-reader",
+    })
+    const received: Buffer[] = []
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{
+          content: string | Array<{ image_url?: { url: string } }>
+        }>
+      }
+      const content = body.messages.at(-1)?.content
+      if (Array.isArray(content)) {
+        const url = content.find((part) => part.image_url)?.image_url?.url ?? ""
+        received.push(Buffer.from(url.split(",")[1], "base64"))
+      }
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({
+          message: "done",
+          summary: "done",
+          normalizedInstruction: "continue",
+          intent: "image",
+        }) } }],
+      })
+    })
+    const adapter = createTextModelAdapter({ fetchImpl })
+    const inputFor = (src: string) => ({
+      userInstruction: "continue",
+      context: {
+        id: "resolver-context",
+        createdAt: "2026-08-12T00:00:00.000Z",
+        scope: "selection" as const,
+        selectedNodeId: "resolver-image",
+        sourceNode: {
+          id: "resolver-image",
+          kind: "image" as const,
+          bounds: { x: 0, y: 0, w: 1, h: 1 },
+          media: {
+            referenceType: "url" as const,
+            mediaType: "image" as const,
+            src,
+            mimeType: "image/png",
+          },
+          referenceIds: [],
+        },
+        annotations: [],
+        connectedNodes: [],
+        references: [],
+      },
+    })
+    const config = {
+      baseUrl: "https://example.test/v1",
+      apiKey: "secret",
+      model: "model",
+    }
+
+    await adapter.interpret(inputFor(fixture.privateUrl), config)
+    await adapter.interpret(inputFor(fixture.legacyOnlyUrl), config)
+
+    expect(received).toEqual([fixture.privateBytes, fixture.legacyOnlyBytes])
+  })
+
+  it("redacts a broken private storage junction", async () => {
+    const dataRoot = await createBrokenAssetDataRoot("text-broken")
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      expect(String(init?.body)).not.toContain(dataRoot)
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({
+          message: "done",
+          summary: "done",
+          normalizedInstruction: "continue",
+          intent: "conversation",
+        }) } }],
+      })
+    })
+    const adapter = createTextModelAdapter({ fetchImpl })
+
+    await adapter.interpret(
+      {
+        userInstruction: "continue",
+        context: {
+          id: "broken-context",
+          createdAt: "2026-08-12T00:00:00.000Z",
+          scope: "selection",
+          selectedNodeId: "broken-image",
+          sourceNode: {
+            id: "broken-image",
+            kind: "image",
+            bounds: { x: 0, y: 0, w: 1, h: 1 },
+            media: {
+              referenceType: "url",
+              mediaType: "image",
+              src: "/canvas-assets/missing.png",
+              mimeType: "image/png",
+            },
+            referenceIds: [],
+          },
+          annotations: [],
+          connectedNodes: [],
+          references: [],
+        },
+      },
+      { baseUrl: "https://example.test/v1", apiKey: "secret", model: "model" }
+    )
+
+    expect(fetchImpl).toHaveBeenCalledOnce()
   })
 
   it("sends UI references at high detail and requires an explicit visual analysis", async () => {

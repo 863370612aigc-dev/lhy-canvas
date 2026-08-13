@@ -1,7 +1,9 @@
-import { mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
-
 import type { ImageVersion } from "@/lib/canvas/types"
+import {
+  CanvasAssetError,
+  downloadAndPersistCanvasAsset,
+  persistCanvasAsset,
+} from "../../../lib/canvas/asset-storage"
 
 export const runtime = "nodejs"
 
@@ -9,98 +11,119 @@ type PersistAssetRequest = {
   version?: ImageVersion
 }
 
-const mimeToExtension = (mimeType: string) => {
-  switch (mimeType.toLowerCase()) {
-    case "image/png":
-      return "png"
-    case "image/jpeg":
-    case "image/jpg":
-      return "jpg"
-    case "image/webp":
-      return "webp"
-    case "image/svg+xml":
-      return "svg"
-    default:
-      return "bin"
-  }
+const MAX_IMAGE_REQUEST_BYTES = 48 * 1024 * 1024
+
+function isImageVersion(value: unknown): value is ImageVersion {
+  if (!value || typeof value !== "object") return false
+  const version = value as Partial<ImageVersion>
+  return (
+    typeof version.versionId === "string" &&
+    version.versionId.length > 0 &&
+    version.versionId.length <= 200 &&
+    typeof version.prompt === "string" &&
+    version.prompt.length <= 100_000 &&
+    typeof version.src === "string" &&
+    version.src.length > 0 &&
+    version.src.length <= MAX_IMAGE_REQUEST_BYTES &&
+    Number.isFinite(version.width) &&
+    Number(version.width) > 0 &&
+    Number.isFinite(version.height) &&
+    Number(version.height) > 0 &&
+    typeof version.createdAt === "string"
+  )
 }
 
-const parseDataUrl = (src: string) => {
-  const match = /^data:([^,]*),([\s\S]*)$/.exec(src)
-  if (!match) return null
+async function readRequestJson(request: Request) {
+  const declaredLength = request.headers.get("content-length")
+  if (declaredLength && Number(declaredLength) > MAX_IMAGE_REQUEST_BYTES) {
+    throw new CanvasAssetError("media-too-large", "图片请求超过大小限制", 413)
+  }
+  const reader = request.body?.getReader()
+  if (!reader) return {}
+  const chunks: Uint8Array[] = []
+  let total = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > MAX_IMAGE_REQUEST_BYTES) {
+      await reader.cancel()
+      throw new CanvasAssetError("media-too-large", "图片请求超过大小限制", 413)
+    }
+    chunks.push(value)
+  }
+  return JSON.parse(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total).toString("utf8"))
+}
 
+function parseDataUrl(src: string) {
+  const match = /^data:([^,]*),([\s\S]*)$/.exec(src)
+  if (!match) return undefined
   const metadata = match[1] || "application/octet-stream"
   const parts = metadata.split(";").filter(Boolean)
-  const mimeType = parts[0] && !parts[0].includes("=") ? parts[0] : "application/octet-stream"
+  const mimeType =
+    parts[0] && !parts[0].includes("=")
+      ? parts[0]
+      : "application/octet-stream"
   const isBase64 = parts.some((part) => part.toLowerCase() === "base64")
-  const encoded = match[2]
-  const buffer = isBase64 ? Buffer.from(encoded, "base64") : Buffer.from(decodeURIComponent(encoded))
-
-  return { buffer, mimeType }
+  let bytes: Buffer
+  try {
+    bytes = isBase64
+      ? Buffer.from(match[2], "base64")
+      : Buffer.from(decodeURIComponent(match[2]))
+  } catch {
+    throw new CanvasAssetError("unsupported-media-type", "图片数据格式无效", 400)
+  }
+  return { bytes, mimeType }
 }
 
-const safeFilePart = (value: string) =>
-  value
-    .replace(/[^a-zA-Z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 90) || "image"
-
-async function readImageSource(src: string) {
-  const dataUrl = parseDataUrl(src)
-  if (dataUrl) return dataUrl
-
-  if (!/^https?:\/\//.test(src)) {
-    throw new Error("仅支持 data URL 或远程图片 URL")
+async function persistImageSource(src: string) {
+  const inline = parseDataUrl(src)
+  if (inline) {
+    return persistCanvasAsset({ ...inline, kind: "image" })
   }
-
-  const response = await fetch(src)
-  if (!response.ok) {
-    throw new Error(`远程图片下载失败：${response.status}`)
+  if (!/^https?:\/\//i.test(src)) {
+    throw new CanvasAssetError(
+      "download-failed",
+      "仅支持 data URL 或远程图片 URL",
+      400
+    )
   }
-
-  const mimeType = response.headers.get("content-type")?.split(";")[0] || "image/png"
-  return {
-    buffer: Buffer.from(await response.arrayBuffer()),
-    mimeType,
-  }
+  return downloadAndPersistCanvasAsset(src, "image")
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json()) as PersistAssetRequest
+  let body: PersistAssetRequest
+  try {
+    body = (await readRequestJson(request)) as PersistAssetRequest
+  } catch (error) {
+    if (error instanceof CanvasAssetError) {
+      return Response.json({ error: error.message }, { status: error.status })
+    }
+    return Response.json({ error: "请求内容不是有效 JSON" }, { status: 400 })
+  }
   const version = body.version
-
-  if (!version?.src) {
+  if (!isImageVersion(version)) {
     return Response.json({ error: "缺少图片版本数据" }, { status: 400 })
   }
 
   try {
-    const { buffer, mimeType } = await readImageSource(version.src)
-    const extension = mimeToExtension(mimeType)
-    const fileName = `${safeFilePart(version.versionId)}-${Date.now()}.${extension}`
-    const publicDir = join(process.cwd(), "public", "canvas-assets")
-    const filePath = join(publicDir, fileName)
-
-    await mkdir(publicDir, { recursive: true })
-    await writeFile(filePath, buffer)
-
+    const asset = await persistImageSource(version.src)
     return Response.json({
       version: {
         ...version,
-        src: `/canvas-assets/${fileName}`,
+        src: asset.url,
       } satisfies ImageVersion,
       asset: {
-        fileName,
-        path: filePath,
-        mimeType,
-        size: buffer.length,
+        fileName: asset.fileName,
+        mimeType: asset.mimeType,
+        sha256: asset.sha256,
+        size: asset.size,
       },
     })
   } catch (error) {
-    return Response.json(
-      {
-        error: error instanceof Error ? error.message : "图片资产保存失败",
-      },
-      { status: 500 }
-    )
+    if (error instanceof CanvasAssetError) {
+      return Response.json({ error: error.message }, { status: error.status })
+    }
+    return Response.json({ error: "图片资产保存失败" }, { status: 500 })
   }
 }

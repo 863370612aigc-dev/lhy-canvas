@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises"
-import { extname, join } from "node:path"
+import { extname } from "node:path"
 
 import type { ImageVersion } from "@/lib/canvas/types"
+import { readCanvasAssetUrl } from "../../../lib/canvas/asset-storage"
 
 import { getBirefnetServiceUrl } from "../../../lib/cutout/birefnet-service"
 
@@ -44,13 +44,8 @@ async function imageSourceForService(imageSrc: string) {
     throw new Error("仅支持画布图片、Data URL 或远程图片 URL")
   }
 
-  const fileName = imageSrc.slice("/canvas-assets/".length)
-  if (!fileName || fileName.includes("/") || fileName.includes("..")) {
-    throw new Error("画布图片路径无效")
-  }
-  const filePath = join(process.cwd(), "public", "canvas-assets", fileName)
-  const buffer = await readFile(filePath)
-  return `data:${canvasAssetMimeType(fileName)};base64,${buffer.toString("base64")}`
+  const asset = await readCanvasAssetUrl(imageSrc)
+  return `data:${asset.mimeType || canvasAssetMimeType(asset.fileName)};base64,${asset.bytes.toString("base64")}`
 }
 
 const asDataUrl = (value?: string | null) => {

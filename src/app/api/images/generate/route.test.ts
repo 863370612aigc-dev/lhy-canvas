@@ -1,7 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import sharp from "sharp"
 
+import { persistCanvasAsset } from "../../../../lib/canvas/asset-storage"
+import {
+  cleanupAssetResolutionFixtures,
+  createAssetResolutionFixture,
+  createBrokenAssetDataRoot,
+} from "../../../../lib/canvas/asset-storage.test-support"
 import { POST } from "./route"
+
+const roots: string[] = []
 
 const createRequest = (body: unknown) =>
   new Request("http://localhost/api/images/generate", {
@@ -10,8 +21,13 @@ const createRequest = (body: unknown) =>
   })
 
 describe("image generation route", () => {
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks()
+    delete process.env.LHY_CANVAS_DATA_DIR
+    await cleanupAssetResolutionFixtures()
+    await Promise.all(
+      roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))
+    )
   })
 
   it("rejects missing API configuration", async () => {
@@ -426,6 +442,115 @@ describe("image generation route", () => {
       type: "image_url",
       image_url: { url: "https://example.test/source.png" },
     })
+  })
+
+  it("loads a private canvas source image through the shared resolver", async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), "lhy-image-route-private-"))
+    roots.push(dataRoot)
+    process.env.LHY_CANVAS_DATA_DIR = dataRoot
+    const stored = await persistCanvasAsset(
+      {
+        bytes: Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlOIAAAAASUVORK5CYII=",
+          "base64"
+        ),
+        kind: "image",
+        mimeType: "image/png",
+      },
+      { dataRoot, repositoryRoot: process.cwd() }
+    )
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({
+        choices: [{
+          message: {
+            images: [{ image_url: { url: "https://example.test/edited.png" } }],
+          },
+        }],
+      })
+    )
+
+    const response = await POST(createRequest({
+      baseUrl: "https://openrouter.ai",
+      apiKey: "sk-test",
+      model: "openai/gpt-5.4-image-2-20260421",
+      prompt: "edit private image",
+      sourceImageSrc: stored.url,
+      width: 320,
+      height: 320,
+    }))
+    const body = JSON.parse(
+      String(vi.mocked(globalThis.fetch).mock.calls[0]?.[1]?.body)
+    ) as { input_references: Array<{ image_url: { url: string } }> }
+
+    expect(response.status).toBe(200)
+    expect(body.input_references[0].image_url.url).toMatch(
+      /^data:image\/png;base64,/
+    )
+  })
+
+  it("loads real private-first and legacy fallback source bytes", async () => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlOIAAAAASUVORK5CYII=",
+      "base64"
+    )
+    const fixture = await createAssetResolutionFixture({
+      privateBytes: Buffer.concat([png, Buffer.from("image-route-private")]),
+      legacyCollisionBytes: Buffer.concat([png, Buffer.from("image-route-collision")]),
+      legacyOnlyBytes: Buffer.concat([png, Buffer.from("image-route-legacy")]),
+      testName: "image-route-reader",
+    })
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({
+        choices: [{
+          message: {
+            images: [{ image_url: { url: "https://example.test/edited.png" } }],
+          },
+        }],
+      })
+    )
+    const requestFor = (sourceImageSrc: string) => createRequest({
+      baseUrl: "https://openrouter.ai",
+      apiKey: "secret",
+      model: "openai/gpt-5.4-image-2",
+      prompt: "resolver priority",
+      sourceImageSrc,
+      width: 320,
+      height: 320,
+    })
+
+    const privateResponse = await POST(requestFor(fixture.privateUrl))
+    const legacyResponse = await POST(requestFor(fixture.legacyOnlyUrl))
+    const calls = vi.mocked(globalThis.fetch).mock.calls
+    const sourceBytes = calls.map((call) => {
+      const body = JSON.parse(String(call[1]?.body)) as {
+        input_references: Array<{ image_url: { url: string } }>
+      }
+      return Buffer.from(
+        body.input_references[0].image_url.url.split(",")[1],
+        "base64"
+      )
+    })
+
+    expect(privateResponse.status).toBe(200)
+    expect(legacyResponse.status).toBe(200)
+    expect(sourceBytes).toEqual([fixture.privateBytes, fixture.legacyOnlyBytes])
+  })
+
+  it("returns a redacted error when private storage is a broken junction", async () => {
+    const dataRoot = await createBrokenAssetDataRoot("image-route-broken")
+
+    const response = await POST(createRequest({
+      baseUrl: "https://openrouter.ai",
+      apiKey: "secret",
+      model: "openai/gpt-5.4-image-2",
+      prompt: "broken root",
+      sourceImageSrc: "/canvas-assets/source.png",
+    }))
+    const text = await response.text()
+
+    expect(response.status).toBe(500)
+    expect(text).not.toContain(dataRoot)
+    expect(text).not.toMatch(/[A-Z]:[\\/](?:Users|Windows|Program Files)/i)
   })
 
   it("sends uploaded reference images as OpenRouter input references", async () => {

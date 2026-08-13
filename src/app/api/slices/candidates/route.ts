@@ -1,8 +1,7 @@
-import { readFile } from "node:fs/promises"
-import { basename, join } from "node:path"
-
 import { NextResponse } from "next/server"
 import { z } from "zod"
+
+import { readCanvasAssetUrl } from "../../../../lib/canvas/asset-storage"
 
 import {
   buildSliceCandidatePrompt,
@@ -42,10 +41,9 @@ async function resolveImageSource(src: string) {
   if (src.startsWith("data:image/")) return src
   if (/^https?:\/\//i.test(src)) return src
   if (!src.startsWith("/canvas-assets/")) throw new Error("图片来源不受支持")
-  const fileName = basename(src)
-  if (!fileName || src !== `/canvas-assets/${fileName}`) throw new Error("图片来源不受支持")
-  const data = await readFile(join(process.cwd(), "public", "canvas-assets", fileName))
-  return `data:image/png;base64,${data.toString("base64")}`
+  const asset = await readCanvasAssetUrl(src)
+  if (!asset.mimeType.startsWith("image/")) throw new Error("图片来源不受支持")
+  return `data:${asset.mimeType};base64,${asset.bytes.toString("base64")}`
 }
 
 function responseText(payload: unknown) {

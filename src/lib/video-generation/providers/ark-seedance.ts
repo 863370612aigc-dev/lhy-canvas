@@ -1,6 +1,7 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises"
+import { appendFile, mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
+import { readCanvasAssetUrl } from "../../canvas/asset-storage"
 import type { VideoGenerationProvider, VideoGenerationRequest } from "@/lib/video-generation/types"
 
 const normalizeBaseUrl = (baseUrl: string) => baseUrl.replace(/\/+$/, "")
@@ -13,7 +14,7 @@ const mimeFromFileName = (fileName: string) => {
   return "image/png"
 }
 
-async function sourceToModelImageUrl(src: string) {
+export async function sourceToModelImageUrl(src: string) {
   if (src.startsWith("data:")) return src
   if (/^https?:\/\//.test(src)) return src
 
@@ -21,10 +22,11 @@ async function sourceToModelImageUrl(src: string) {
     throw new Error("视频生成仅支持 data URL、远程图片 URL 或画布缓存图片")
   }
 
-  const fileName = src.slice("/canvas-assets/".length)
-  const filePath = join(process.cwd(), "public", "canvas-assets", fileName)
-  const buffer = await readFile(filePath)
-  return `data:${mimeFromFileName(fileName)};base64,${buffer.toString("base64")}`
+  const asset = await readCanvasAssetUrl(src)
+  if (!asset.mimeType.startsWith("image/")) {
+    throw new Error("视频生成的画布参考素材必须是图片")
+  }
+  return `data:${asset.mimeType || mimeFromFileName(asset.fileName)};base64,${asset.bytes.toString("base64")}`
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))

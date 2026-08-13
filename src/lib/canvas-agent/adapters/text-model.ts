@@ -1,7 +1,6 @@
-import { readFile } from "node:fs/promises"
-import { basename, join } from "node:path"
-
 import { z } from "zod"
+
+import { readCanvasAssetUrl } from "../../canvas/asset-storage"
 
 import type { CanvasContextSnapshot } from "../context/schema"
 import { isUiDesignInstruction } from "../prompts/ui-spec"
@@ -189,10 +188,9 @@ async function resolveImageUrlForModel({
   }
   if (!src.startsWith("/canvas-assets/")) return undefined
 
-  const fileName = basename(src)
-  if (!fileName || src !== `/canvas-assets/${fileName}`) return undefined
-  const buffer = await readFile(join(process.cwd(), "public", "canvas-assets", fileName))
-  return `data:${mimeType || "image/png"};base64,${buffer.toString("base64")}`
+  const asset = await readCanvasAssetUrl(src)
+  if (!asset.mimeType.startsWith("image/")) return undefined
+  return `data:${mimeType || asset.mimeType};base64,${asset.bytes.toString("base64")}`
 }
 
 function responseText(payload: ChatCompletionPayload) {

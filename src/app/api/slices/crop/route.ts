@@ -1,9 +1,8 @@
-import { readFile } from "node:fs/promises"
-import { basename, join } from "node:path"
-
 import { NextResponse } from "next/server"
 import sharp from "sharp"
 import { z } from "zod"
+
+import { readCanvasAssetUrl } from "../../../../lib/canvas/asset-storage"
 
 import { sliceCandidateSchema } from "../../../../lib/canvas-slicing/schema"
 
@@ -26,9 +25,9 @@ async function sourceBuffer(src: string) {
   if (inline) return inline
 
   if (src.startsWith("/canvas-assets/")) {
-    const fileName = basename(src)
-    if (!fileName || src !== `/canvas-assets/${fileName}`) throw new Error("图片来源不受支持")
-    return readFile(join(process.cwd(), "public", "canvas-assets", fileName))
+    const asset = await readCanvasAssetUrl(src)
+    if (!asset.mimeType.startsWith("image/")) throw new Error("图片来源不受支持")
+    return asset.bytes
   }
 
   if (/^https?:\/\//i.test(src)) {

@@ -1,8 +1,7 @@
-import { readFile } from "node:fs/promises"
-import { basename, join } from "node:path"
-
 import { strToU8, zipSync } from "fflate"
 import { z } from "zod"
+
+import { readCanvasAssetUrl } from "../../../../lib/canvas/asset-storage"
 
 export const runtime = "nodejs"
 
@@ -30,9 +29,9 @@ async function sourceBytes(src: string) {
   const data = src.match(/^data:image\/[A-Za-z0-9.+-]+;base64,([\s\S]+)$/)
   if (data) return Uint8Array.from(Buffer.from(data[1], "base64"))
   if (src.startsWith("/canvas-assets/")) {
-    const fileName = basename(src)
-    if (!fileName || src !== `/canvas-assets/${fileName}`) throw new Error("打包文件来源不受支持")
-    return new Uint8Array(await readFile(join(process.cwd(), "public", "canvas-assets", fileName)))
+    const asset = await readCanvasAssetUrl(src)
+    if (!asset.mimeType.startsWith("image/")) throw new Error("打包文件来源不受支持")
+    return new Uint8Array(asset.bytes)
   }
   if (!/^https?:\/\//i.test(src)) throw new Error("打包文件来源不受支持")
   const response = await fetch(src)

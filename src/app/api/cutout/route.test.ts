@@ -1,9 +1,16 @@
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { POST } from "./route"
+import { persistCanvasAsset } from "../../../lib/canvas/asset-storage"
+import {
+  cleanupAssetResolutionFixtures,
+  createAssetResolutionFixture,
+  createBrokenAssetDataRoot,
+} from "../../../lib/canvas/asset-storage.test-support"
 
 const createRequest = (body: unknown) =>
   new Request("http://localhost/api/cutout", {
@@ -13,13 +20,17 @@ const createRequest = (body: unknown) =>
 
 describe("cutout route", () => {
   const originalServiceUrl = process.env.BIREFNET_SERVICE_URL
-  const fixtureName = "cutout-route-local-source.png"
-  const fixturePath = join(process.cwd(), "public", "canvas-assets", fixtureName)
+  const originalDataRoot = process.env.LHY_CANVAS_DATA_DIR
+  let dataRoot: string | undefined
 
   afterEach(async () => {
     process.env.BIREFNET_SERVICE_URL = originalServiceUrl
+    if (originalDataRoot === undefined) delete process.env.LHY_CANVAS_DATA_DIR
+    else process.env.LHY_CANVAS_DATA_DIR = originalDataRoot
     vi.restoreAllMocks()
-    await rm(fixturePath, { force: true })
+    await cleanupAssetResolutionFixtures()
+    if (dataRoot) await rm(dataRoot, { recursive: true, force: true })
+    dataRoot = undefined
   })
 
   it("returns a clear error when the local BiRefNet service is unavailable", async () => {
@@ -56,15 +67,18 @@ describe("cutout route", () => {
 
   it("converts a persisted canvas asset into a data URL for BiRefNet", async () => {
     process.env.BIREFNET_SERVICE_URL = "http://localhost:7861"
-    await mkdir(join(process.cwd(), "public", "canvas-assets"), {
-      recursive: true,
-    })
-    await writeFile(
-      fixturePath,
-      Buffer.from(
+    dataRoot = await mkdtemp(join(tmpdir(), "lhy-cutout-private-"))
+    process.env.LHY_CANVAS_DATA_DIR = dataRoot
+    const stored = await persistCanvasAsset(
+      {
+        bytes: Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlOIAAAAASUVORK5CYII=",
         "base64"
-      )
+        ),
+        kind: "image",
+        mimeType: "image/png",
+      },
+      { dataRoot, repositoryRoot: process.cwd() }
     )
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(JSON.stringify({ image: "iVBOR".repeat(24) }), {
@@ -74,7 +88,7 @@ describe("cutout route", () => {
 
     const response = await POST(
       createRequest({
-        imageSrc: `/canvas-assets/${fixtureName}`,
+        imageSrc: stored.url,
         width: 1,
         height: 1,
       })
@@ -85,6 +99,48 @@ describe("cutout route", () => {
     const body = JSON.parse(String(request?.body)) as { image: string }
     expect(body.image).toMatch(/^data:image\/png;base64,/)
     expect(body.image).not.toContain("/canvas-assets/")
+  })
+
+  it("passes real private-first and legacy fallback bytes to BiRefNet", async () => {
+    process.env.BIREFNET_SERVICE_URL = "http://localhost:7861"
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlOIAAAAASUVORK5CYII=",
+      "base64"
+    )
+    const fixture = await createAssetResolutionFixture({
+      privateBytes: Buffer.concat([png, Buffer.from("cutout-private")]),
+      legacyCollisionBytes: Buffer.concat([png, Buffer.from("cutout-collision")]),
+      legacyOnlyBytes: Buffer.concat([png, Buffer.from("cutout-legacy")]),
+      testName: "cutout-reader",
+    })
+    const received: Buffer[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { image: string }
+      received.push(Buffer.from(body.image.split(",")[1], "base64"))
+      return Response.json({ image: "iVBOR".repeat(24) })
+    })
+
+    const privateResponse = await POST(
+      createRequest({ imageSrc: fixture.privateUrl, width: 1, height: 1 })
+    )
+    const legacyResponse = await POST(
+      createRequest({ imageSrc: fixture.legacyOnlyUrl, width: 1, height: 1 })
+    )
+
+    expect(privateResponse.status).toBe(200)
+    expect(legacyResponse.status).toBe(200)
+    expect(received).toEqual([fixture.privateBytes, fixture.legacyOnlyBytes])
+  })
+
+  it("redacts a broken private storage junction", async () => {
+    const dataRoot = await createBrokenAssetDataRoot("cutout-broken")
+    const response = await POST(
+      createRequest({ imageSrc: "/canvas-assets/missing.png" })
+    )
+    const text = await response.text()
+
+    expect(response.status).toBe(400)
+    expect(text).not.toContain(dataRoot)
   })
 
   it("forwards the concrete BiRefNet validation detail", async () => {

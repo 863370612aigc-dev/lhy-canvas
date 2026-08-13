@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import { extname, join } from "node:path"
 import sharp from "sharp"
 
+import { readCanvasAssetUrl } from "../../../../lib/canvas/asset-storage"
 import type { ImageVersion } from "@/lib/canvas/types"
 
 import { normalizeImageModelName } from "../../../../lib/canvas/api-config"
@@ -340,9 +341,13 @@ async function sourceImageToModelUrl(sourceImageSrc?: string) {
   if (sourceImageSrc.startsWith("data:image/")) return sourceImageSrc
   if (/^https?:\/\//.test(sourceImageSrc)) return sourceImageSrc
 
-  const publicAssetDirectory = sourceImageSrc.startsWith("/canvas-assets/")
-    ? "canvas-assets"
-    : sourceImageSrc.startsWith("/builtin-skill-assets/")
+  if (sourceImageSrc.startsWith("/canvas-assets/")) {
+    const asset = await readCanvasAssetUrl(sourceImageSrc)
+    if (!asset.mimeType.startsWith("image/")) return null
+    return `data:${asset.mimeType};base64,${asset.bytes.toString("base64")}`
+  }
+
+  const publicAssetDirectory = sourceImageSrc.startsWith("/builtin-skill-assets/")
       ? "builtin-skill-assets"
       : null
   if (!publicAssetDirectory) return null
@@ -822,18 +827,26 @@ export async function POST(request: Request) {
   }
 
   const { provider, targetUrl } = endpoint
-  const sourceImageSrc = provider === "openrouter" ? await sourceImageToModelUrl(body.sourceImageSrc) : null
   const referenceAssets = normalizeReferenceAssets(body)
   const referenceImageAssets = referenceAssets.filter((asset) => asset.mediaType === "image")
   const referenceVideoAssets = referenceAssets.filter((asset) => asset.mediaType === "video")
-  const referenceImageSrcs =
-    provider === "openrouter"
-      ? (
-          await Promise.all(
-            referenceImageAssets.map((asset) => sourceImageToModelUrl(asset.src))
-          )
-        ).filter((src): src is string => Boolean(src))
-      : []
+  let sourceImageSrc: string | null = null
+  let referenceImageSrcs: string[] = []
+  try {
+    if (provider === "openrouter") {
+      sourceImageSrc = await sourceImageToModelUrl(body.sourceImageSrc)
+      referenceImageSrcs = (
+        await Promise.all(
+          referenceImageAssets.map((asset) => sourceImageToModelUrl(asset.src))
+        )
+      ).filter((src): src is string => Boolean(src))
+    }
+  } catch {
+    return Response.json(
+      { error: "无法安全读取画布参考素材" },
+      { status: 500 }
+    )
+  }
   const feedback = composeFeedback(body.feedback, body.feedbackItems)
   const feedbackItemCount = body.feedbackItems?.filter((item) => item.text?.trim()).length ?? 0
   const composedPrompt = composeImagePrompt({
