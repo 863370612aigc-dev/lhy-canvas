@@ -1,0 +1,58 @@
+import { z } from "zod"
+
+import {
+  createStoredCanvasBackup,
+  listStoredCanvasBackups,
+} from "@/lib/canvas-backup/create"
+import {
+  readPendingCanvasRestore,
+  RestoreServiceError,
+} from "@/lib/canvas-backup/restore"
+
+import {
+  MAX_SMALL_JSON_REQUEST_BYTES,
+  canvasBackupRoute,
+  jsonResponse,
+  parseStrictQuery,
+  readJsonRequest,
+} from "./_shared"
+
+export const runtime = "nodejs"
+export const dynamic = "force-dynamic"
+
+const hashSchema = z.string().regex(/^[a-f0-9]{64}$/)
+const createSchema = z
+  .object({
+    reason: z.enum(["manual", "automatic", "pre-restore"]),
+    expectedRevision: hashSchema.optional(),
+  })
+  .strict()
+const listQuerySchema = z
+  .object({ verify: z.enum(["true", "false"]).optional() })
+  .strict()
+
+export async function GET(request: Request) {
+  return canvasBackupRoute(async () => {
+    const query = parseStrictQuery(request, listQuerySchema)
+    const backups = await listStoredCanvasBackups({ verify: query.verify !== "false" })
+    return jsonResponse({ backups })
+  })
+}
+
+export async function POST(request: Request) {
+  return canvasBackupRoute(async () => {
+    const input = createSchema.parse(
+      await readJsonRequest(request, MAX_SMALL_JSON_REQUEST_BYTES)
+    )
+    if (await readPendingCanvasRestore()) {
+      throw new RestoreServiceError(
+        "restore-locked",
+        "Backup creation is blocked while restore is pending",
+        423
+      )
+    }
+    const result = await createStoredCanvasBackup(input)
+    return jsonResponse({ result }, result.outcome === "created" ? 201 : 200)
+  })
+}
+
