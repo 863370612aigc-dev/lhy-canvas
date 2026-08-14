@@ -48,6 +48,13 @@ import {
   type CanvasBackupDialogOperations,
 } from "@/components/canvas/canvas-backup-dialog"
 import { CanvasRecoveryGate } from "@/components/canvas/canvas-recovery-gate"
+import { CanvasAddNodeMenu } from "@/components/canvas/canvas-add-node-menu"
+import { CanvasAgentReopenHandle } from "@/components/canvas/canvas-agent-reopen-handle"
+import {
+  buildAddNodeMenuGroups,
+  shouldOpenAddNodeMenu,
+  type AddNodeMenuItemId,
+} from "@/lib/canvas/add-node-menu"
 import { CanvasIdleDotGrid } from "@/components/canvas/canvas-idle-dot-grid"
 import {
   CanvasMainToolbar,
@@ -475,6 +482,15 @@ class AsuiSnapIndicatorOverlayUtil extends SnapIndicatorOverlayUtil {
 }
 
 const TLDRAW_OVERLAY_UTILS = [AsuiSnapIndicatorOverlayUtil]
+
+/**
+ * Double clicking empty canvas opens the add-node menu instead of creating a
+ * bare text shape. tldraw exposes this as a first-class option, so the menu
+ * does not have to fight the select tool's own double-click handling.
+ */
+const TLDRAW_OPTIONS = { createTextOnCanvasDoubleClick: false }
+
+const ADD_NODE_MENU_GROUPS = buildAddNodeMenuGroups()
 
 function applyAsuiCanvasTheme(editor: Editor) {
   const theme = editor.getCurrentTheme()
@@ -2464,6 +2480,13 @@ export function AiCanvas() {
   const [isCodexTaskOpen, setIsCodexTaskOpen] = useState(false)
   const [codexTaskStatus, setCodexTaskStatus] = useState<"idle" | "generating">("idle")
   const [isCanvasAgentOpen, setIsCanvasAgentOpen] = useState(false)
+  const [addNodeMenu, setAddNodeMenu] = useState<{
+    x: number
+    y: number
+    pagePoint: { x: number; y: number }
+  } | null>(null)
+  const addNodeUploadInputRef = useRef<HTMLInputElement | null>(null)
+  const addNodeUploadPointRef = useRef<{ x: number; y: number } | null>(null)
   const [storyboardRequestKey, setStoryboardRequestKey] = useState(0)
   const [isCanvasAgentBusy, setIsCanvasAgentBusy] = useState(false)
   const [foregroundAgentTask, setForegroundAgentTask] = useState<AgentTask>()
@@ -4253,11 +4276,14 @@ export function AiCanvas() {
     [floatingSize, updateSelectedCanvasSize]
   )
 
-  const createHolder = useCallback(() => {
+  const createHolder = useCallback((atPagePoint?: { x: number; y: number }) => {
     const editor = editorRef.current
     if (!editor) return
     clearGenerationOverlay()
-    const center = editor.getViewportPageBounds().center
+    const center =
+      typeof atPagePoint?.x === "number" && typeof atPagePoint?.y === "number"
+        ? atPagePoint
+        : editor.getViewportPageBounds().center
     const id = createShapeId()
 
     editor.createShape({
@@ -4286,12 +4312,15 @@ export function AiCanvas() {
     setStatusDetail("")
   }, [clearGenerationOverlay, holderSize])
 
-  const createStandaloneVideoNode = useCallback(() => {
+  const createStandaloneVideoNode = useCallback((atPagePoint?: { x: number; y: number }) => {
     const editor = editorRef.current
     if (!editor) return
     clearGenerationOverlay()
 
-    const center = editor.getViewportPageBounds().center
+    const center =
+      typeof atPagePoint?.x === "number" && typeof atPagePoint?.y === "number"
+        ? atPagePoint
+        : editor.getViewportPageBounds().center
     const videoWidth = 360
     const videoHeight = 220
     const videoId = createShapeId()
@@ -4323,6 +4352,95 @@ export function AiCanvas() {
     setStatus("idle")
     setStatusDetail("")
   }, [clearGenerationOverlay])
+
+  const handleCanvasDoubleClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const editor = editorRef.current
+      if (!editor || bootStateRef.current !== "ready") return
+
+      const pagePoint = editor.screenToPage({ x: event.clientX, y: event.clientY })
+      const hitShape = editor.getShapeAtPoint(pagePoint, {
+        hitInside: true,
+        margin: editor.options.hitTestMargin / editor.getZoomLevel(),
+      })
+
+      if (
+        !shouldOpenAddNodeMenu({
+          toolId: editor.getCurrentToolId(),
+          hasShapeAtPoint: Boolean(hitShape),
+          isEditing: Boolean(editor.getEditingShapeId()),
+        })
+      ) {
+        return
+      }
+
+      event.preventDefault()
+      setAddNodeMenu({
+        x: event.clientX,
+        y: event.clientY,
+        pagePoint: { x: pagePoint.x, y: pagePoint.y },
+      })
+    },
+    []
+  )
+
+  const handleAddNodeMenuSelect = useCallback(
+    (id: AddNodeMenuItemId) => {
+      const editor = editorRef.current
+      const pagePoint = addNodeMenu?.pagePoint
+      if (!editor || !pagePoint || bootStateRef.current !== "ready") return
+
+      switch (id) {
+        case "text": {
+          // tldraw's own double-click text creation is disabled, so create the
+          // shape from its defaults and drop straight into editing.
+          const textId = createShapeId()
+          editor.markHistoryStoppingPoint("add-node-menu-text")
+          editor.createShape({ id: textId, type: "text", x: pagePoint.x, y: pagePoint.y })
+          editor.select(textId)
+          editor.setEditingShape(textId)
+          break
+        }
+        case "image":
+          createHolder(pagePoint)
+          break
+        case "video":
+          createStandaloneVideoNode(pagePoint)
+          break
+        case "upload":
+          addNodeUploadPointRef.current = pagePoint
+          addNodeUploadInputRef.current?.click()
+          break
+        default:
+          break
+      }
+    },
+    [addNodeMenu, createHolder, createStandaloneVideoNode]
+  )
+
+  const handleAddNodeUploadChange = useCallback(
+    async (event: React.ChangeEvent<HTMLInputElement>) => {
+      const input = event.currentTarget
+      const files = Array.from(input.files ?? [])
+      input.value = ""
+      const editor = editorRef.current
+      const point = addNodeUploadPointRef.current
+      addNodeUploadPointRef.current = null
+      if (!editor || files.length === 0 || bootStateRef.current !== "ready") return
+
+      try {
+        editor.markHistoryStoppingPoint("add-node-menu-upload")
+        const imported = await importImageFilesIntoCanvas(editor, files, point ?? undefined)
+        setVersions((current) => [...current, ...imported])
+        syncSelection(editor)
+      } catch (error) {
+        setToastMessage(
+          error instanceof Error ? `导入图片失败：${error.message}` : "导入图片失败"
+        )
+      }
+    },
+    [syncSelection]
+  )
 
   const fillHolder = useCallback(async (options: { rethrow?: boolean } = {}) => {
     const editor = editorRef.current
@@ -5639,6 +5757,7 @@ export function AiCanvas() {
         onPointerDownCapture={handleCanvasPointerDownCapture}
         onPointerUpCapture={handleCanvasPointerUpCapture}
         onPointerCancelCapture={handleCanvasPointerCancelCapture}
+        onDoubleClick={handleCanvasDoubleClick}
       >
         <CanvasMainToolbarContext.Provider
           value={{
@@ -5668,6 +5787,7 @@ export function AiCanvas() {
             components={TLDRAW_COMPONENTS}
             overlayUtils={TLDRAW_OVERLAY_UTILS}
             shapeUtils={TLDRAW_SHAPE_UTILS}
+            options={TLDRAW_OPTIONS}
             onMount={handleMount}
           />
         </CanvasMainToolbarContext.Provider>
@@ -5783,6 +5903,24 @@ export function AiCanvas() {
         operations={backupDialogOperations}
         pendingRestore={pendingRestore}
         onClose={() => setBackupOpen(false)}
+      />
+      <CanvasAddNodeMenu
+        open={Boolean(addNodeMenu)}
+        x={addNodeMenu?.x ?? 0}
+        y={addNodeMenu?.y ?? 0}
+        groups={ADD_NODE_MENU_GROUPS}
+        onSelect={handleAddNodeMenuSelect}
+        onClose={() => setAddNodeMenu(null)}
+      />
+      <input
+        ref={addNodeUploadInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="sr-only"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={(event) => void handleAddNodeUploadChange(event)}
       />
       {slicingSession && slicingViewportBounds && (
         <CanvasSlicingOverlay
@@ -6020,6 +6158,21 @@ export function AiCanvas() {
         />
       )}
     </main>
+      {bootState === "ready" && (
+        <CanvasAgentReopenHandle
+          visible={
+            CANVAS_AGENT_ENABLED ? !isCanvasAgentOpen : !isCodexTaskOpen
+          }
+          label={CANVAS_AGENT_ENABLED ? "画布 Agent" : "Codex"}
+          onOpen={() => {
+            if (CANVAS_AGENT_ENABLED) {
+              setIsCanvasAgentOpen(true)
+            } else {
+              setIsCodexTaskOpen(true)
+            }
+          }}
+        />
+      )}
       {CANVAS_AGENT_ENABLED && bootState === "ready" && (
         <CanvasAgentShell
           open={isCanvasAgentOpen}
