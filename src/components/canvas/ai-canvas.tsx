@@ -130,6 +130,7 @@ import {
 import {
   resolveCanvasMediaTransfer,
   resolveCanvasPromptTransfer,
+  type CanvasMediaKind,
   type CanvasMediaTransferInput,
   type CanvasTextTransferInput,
 } from "@/lib/canvas/data-transfer"
@@ -3328,34 +3329,36 @@ async function getVideoNodeReferenceImages(editor: Editor, videoShapeId: TLShape
     )
   )
 
-  const references = await Promise.all(
-    sourceNodeIds.map(async (sourceNodeId, index): Promise<ReferenceImage | null> => {
+  const transferInputs = await Promise.all(
+    sourceNodeIds.map(async (sourceNodeId): Promise<CanvasMediaTransferInput> => {
       const canonicalId = getCanvasDataNodeId(editor, sourceNodeId)
       const sourceShape = canonicalId ? editor.getShape(canonicalId) : null
-      if (!sourceShape) return null
+      if (!sourceShape) return { sourceNodeId, state: "missing", mediaType: "image" }
       const sourceMeta = shapeMeta(sourceShape)
       const kind = getCanvasDataNodeKind(sourceShape)
+      const mediaType: CanvasMediaKind = kind === "video" ? "video" : "image"
+      // A legacy sourceShapeId link records no revision, so it cannot go stale.
+      const edge = dataInputs.find((candidate) => candidate.sourceNodeId === sourceNodeId)
+      const state: CanvasDataState =
+        !edge || getCanvasDataNodeRevision(sourceShape, kind) === edge.sourceRevision
+          ? "fresh"
+          : "stale"
 
       if (kind === "image") {
         const imageShapeId =
           sourceShape.type === "image"
             ? (sourceShape.id as TLShapeId)
             : getLatestImageShapeIdFromHolder(editor, sourceShape.id as TLShapeId)
-        if (!imageShapeId) return null
+        if (!imageShapeId) return { sourceNodeId, state, mediaType }
         const imageShape = editor.getShape(imageShapeId)
         const src = getImageShapeSource(editor, imageShapeId)
-        if (!src || imageShape?.type !== "image") return null
+        if (!src || imageShape?.type !== "image") return { sourceNodeId, state, mediaType }
         const resolvedSrc = src.startsWith("asset:")
           ? (await editor.resolveAssetUrl(imageShape.props.assetId, {
               shouldResolveToOriginal: true,
             })) ?? src
           : src
-        return {
-          id: `data-reference-${imageShapeId}`,
-          name: `上游图片 ${index + 1}`,
-          src: resolvedSrc,
-          mediaType: "image",
-        }
+        return { sourceNodeId, state, mediaType, src: resolvedSrc }
       }
 
       if (kind === "video") {
@@ -3366,19 +3369,19 @@ async function getVideoNodeReferenceImages(editor: Editor, videoShapeId: TLShape
         const src =
           (videoSourceShapeId ? getVideoShapeSource(editor, videoSourceShapeId) : null) ??
           getStringMetaValue(sourceMeta, "videoSrc")
-        if (!src) return null
-        return {
-          id: `data-reference-${videoSourceShapeId ?? sourceShape.id}`,
-          name: `上游视频 ${index + 1}`,
-          src,
-          mediaType: "video",
-        }
+        return { sourceNodeId, state, mediaType, ...(src ? { src } : {}) }
       }
 
-      return null
+      return { sourceNodeId, state, mediaType }
     })
   )
-  return references.filter((reference): reference is ReferenceImage => Boolean(reference))
+
+  return resolveCanvasMediaTransfer(transferInputs).references.map((reference) => ({
+    id: `data-reference-${reference.sourceNodeId}`,
+    name: reference.name,
+    src: reference.src,
+    mediaType: reference.mediaType,
+  }))
 }
 
 async function getImageNodeReferenceImages(
