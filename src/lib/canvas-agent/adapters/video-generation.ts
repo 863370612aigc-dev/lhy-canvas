@@ -89,11 +89,20 @@ export function createVideoGenerationAdapter({
       input: AgentVideoGenerationInput,
       credentials: VideoGenerationCredentials = {}
     ): Promise<VideoGenerationTask> {
+      const referenceAssets = input.referenceAssets?.map(({ src, name, mediaType, mimeType }) => ({
+        src,
+        ...(name ? { name } : {}),
+        ...(mediaType ? { mediaType } : {}),
+        ...(mimeType ? { mimeType } : {}),
+      }))
       const payload = await request({
         action: "create",
-        ...credentials,
-        ...input,
+        ...(credentials.videoModel ? { videoModel: credentials.videoModel } : {}),
         prompt: composePrompt(input.prompt, input.negativePrompt),
+        ...(input.sourceImageSrc ? { sourceImageSrc: input.sourceImageSrc } : {}),
+        ...(referenceAssets?.length ? { referenceAssets } : {}),
+        durationSeconds: input.durationSeconds,
+        resolution: input.resolution,
       })
       if (!payload.task?.taskId) {
         throw new Error("视频生成接口没有返回任务 ID")
@@ -107,15 +116,14 @@ export function createVideoGenerationAdapter({
 
     async poll(
       taskId: string,
-      input: AgentVideoGenerationInput,
-      credentials: VideoGenerationCredentials = {}
+      _input: AgentVideoGenerationInput,
+      _credentials: VideoGenerationCredentials = {}
     ): Promise<AgentVideoPollResult> {
+      void _input
+      void _credentials
       const payload = await request({
         action: "poll",
         taskId,
-        ...credentials,
-        ...input,
-        prompt: composePrompt(input.prompt, input.negativePrompt),
       })
       if (payload.video?.src) {
         return { state: "completed", artifact: toArtifact(payload.video) }

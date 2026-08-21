@@ -47,8 +47,12 @@ describe("createVideoGenerationAdapter", () => {
       sourceImageSrc: "data:image/png;base64,source",
       durationSeconds: 8,
       resolution: "1080p",
-      videoApiKey: "video-secret",
+      videoModel: "video-model",
     })
+    expect(body).not.toHaveProperty("videoApiKey")
+    expect(body).not.toHaveProperty("videoBaseUrl")
+    expect(body).not.toHaveProperty("provider")
+    expect(body).not.toHaveProperty("negativePrompt")
     expect(String(body.prompt)).toContain("不要改变镜头")
     expect(JSON.stringify(task)).not.toContain("video-secret")
   })
@@ -96,6 +100,7 @@ describe("createVideoGenerationAdapter", () => {
       action: "poll",
       taskId: "provider-job-1",
     })
+    expect(Object.keys(body).sort()).toEqual(["action", "taskId"])
   })
 
   it("returns a pending state while the provider job is still running", async () => {

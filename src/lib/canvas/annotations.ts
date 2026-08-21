@@ -1,5 +1,17 @@
 import type { NormalizedBounds } from "./types"
 
+const ANNOTATION_SHAPE_TYPES = new Set(["arrow", "draw", "text", "highlight", "geo"])
+const INTERNAL_LINK_KINDS = new Set(["data-link", "video-link", "version-link"])
+
+export function isCanvasAnnotationShape(shape?: {
+  type: string
+  meta?: Record<string, unknown>
+} | null) {
+  if (!shape || !ANNOTATION_SHAPE_TYPES.has(shape.type)) return false
+  const meta = shape.meta ?? {}
+  return !INTERNAL_LINK_KINDS.has(String(meta.kind ?? meta.asuiNode ?? ""))
+}
+
 export type ResolvedAnnotation = {
   annotationId: string
   imageId: string

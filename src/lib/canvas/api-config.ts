@@ -1,28 +1,48 @@
+export type ProviderProtocol = "openai-compatible" | "anthropic" | "vertex-express"
+
 export type ApiConfig = {
+  textProvider: ProviderProtocol
   textBaseUrl: string
   textApiKey: string
   textModel: string
+  textConfigured: boolean
+  imageProvider: ProviderProtocol
   baseUrl: string
   apiKey: string
   model: string
+  imageConfigured: boolean
+  videoProvider: ProviderProtocol
   videoBaseUrl: string
   videoApiKey: string
   videoModel: string
+  videoConfigured: boolean
 }
 
 export const API_CONFIG_SESSION_KEY = "asui-ai-canvas:api-config"
 export const API_CONFIG_CHANGED_EVENT = "asui-ai-canvas:api-config-changed"
 
 export const DEFAULT_API_CONFIG: ApiConfig = {
+  textProvider: "openai-compatible",
   textBaseUrl: "",
   textApiKey: "",
   textModel: "gpt-4.1-mini",
+  textConfigured: false,
+  imageProvider: "openai-compatible",
   baseUrl: "",
   apiKey: "",
   model: "gpt-image-1",
+  imageConfigured: false,
+  videoProvider: "openai-compatible",
   videoBaseUrl: "",
   videoApiKey: "",
   videoModel: "kling-v2.1",
+  videoConfigured: false,
+}
+
+let runtimeVerifiedConfig: ApiConfig | null = null
+
+function parseProviderProtocol(value: unknown): ProviderProtocol {
+  return value === "vertex-express" || value === "anthropic" ? value : "openai-compatible"
 }
 
 export function normalizeImageModelName(value: string) {
@@ -45,15 +65,21 @@ export function parseApiConfig(value: string | null): ApiConfig {
     const parsed = JSON.parse(value) as Partial<ApiConfig>
 
     return {
+      textProvider: parseProviderProtocol(parsed.textProvider),
       textBaseUrl: typeof parsed.textBaseUrl === "string" ? parsed.textBaseUrl : DEFAULT_API_CONFIG.textBaseUrl,
-      textApiKey: typeof parsed.textApiKey === "string" ? parsed.textApiKey : DEFAULT_API_CONFIG.textApiKey,
+      textApiKey: "",
       textModel: typeof parsed.textModel === "string" ? parsed.textModel : DEFAULT_API_CONFIG.textModel,
+      textConfigured: false,
+      imageProvider: parseProviderProtocol(parsed.imageProvider),
       baseUrl: typeof parsed.baseUrl === "string" ? parsed.baseUrl : DEFAULT_API_CONFIG.baseUrl,
-      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : DEFAULT_API_CONFIG.apiKey,
+      apiKey: "",
       model: typeof parsed.model === "string" ? normalizeImageModelName(parsed.model) : DEFAULT_API_CONFIG.model,
+      imageConfigured: false,
+      videoProvider: parseProviderProtocol(parsed.videoProvider),
       videoBaseUrl: typeof parsed.videoBaseUrl === "string" ? parsed.videoBaseUrl : DEFAULT_API_CONFIG.videoBaseUrl,
-      videoApiKey: typeof parsed.videoApiKey === "string" ? parsed.videoApiKey : DEFAULT_API_CONFIG.videoApiKey,
+      videoApiKey: "",
       videoModel: typeof parsed.videoModel === "string" ? parsed.videoModel : DEFAULT_API_CONFIG.videoModel,
+      videoConfigured: false,
     }
   } catch {
     return DEFAULT_API_CONFIG
@@ -65,13 +91,25 @@ export function readApiConfigFromSession(): ApiConfig {
 
   // Remove credentials saved by older builds. API keys should never survive a browser session.
   window.localStorage.removeItem(API_CONFIG_SESSION_KEY)
-  return parseApiConfig(window.sessionStorage.getItem(API_CONFIG_SESSION_KEY))
+  if (runtimeVerifiedConfig) return runtimeVerifiedConfig
+  const parsed = parseApiConfig(window.sessionStorage.getItem(API_CONFIG_SESSION_KEY))
+  window.sessionStorage.setItem(API_CONFIG_SESSION_KEY, JSON.stringify(parsed))
+  return parsed
 }
 
 export function saveApiConfigToSession(config: ApiConfig) {
-  const normalizedConfig = {
+  runtimeVerifiedConfig = {
     ...config,
+    textApiKey: "",
+    apiKey: "",
+    videoApiKey: "",
     model: normalizeImageModelName(config.model),
+  }
+  const normalizedConfig = {
+    ...runtimeVerifiedConfig,
+    textConfigured: false,
+    imageConfigured: false,
+    videoConfigured: false,
   }
   window.localStorage.removeItem(API_CONFIG_SESSION_KEY)
   window.sessionStorage.setItem(API_CONFIG_SESSION_KEY, JSON.stringify(normalizedConfig))
@@ -79,6 +117,7 @@ export function saveApiConfigToSession(config: ApiConfig) {
 }
 
 export function clearApiConfig() {
+  runtimeVerifiedConfig = null
   window.localStorage.removeItem(API_CONFIG_SESSION_KEY)
   window.sessionStorage.removeItem(API_CONFIG_SESSION_KEY)
   window.dispatchEvent(new Event(API_CONFIG_CHANGED_EVENT))

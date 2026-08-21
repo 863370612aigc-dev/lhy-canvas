@@ -6,6 +6,11 @@ import sharp from "sharp"
 
 import { persistCanvasAsset } from "../../../../lib/canvas/asset-storage"
 import {
+  clearProviderConfig,
+  resolveProviderConfig,
+  setProviderConfig,
+} from "../../../../lib/server/provider-config"
+import {
   cleanupAssetResolutionFixtures,
   createAssetResolutionFixture,
   createBrokenAssetDataRoot,
@@ -14,15 +19,43 @@ import { POST } from "./route"
 
 const roots: string[] = []
 
-const createRequest = (body: unknown) =>
-  new Request("http://localhost/api/images/generate", {
+const createRequest = (body: unknown) => {
+  const legacy = body && typeof body === "object" ? body as Record<string, unknown> : null
+  if (
+    !resolveProviderConfig("image") &&
+    typeof legacy?.baseUrl === "string" &&
+    typeof legacy.apiKey === "string"
+  ) {
+    setProviderConfig("image", {
+      protocol: "openai-compatible",
+      baseUrl: legacy.baseUrl,
+      model: typeof legacy.model === "string" ? legacy.model : "gpt-image-1",
+      secret: legacy.apiKey,
+    })
+  }
+  const publicBody = legacy ? { ...legacy } : body
+  if (publicBody && typeof publicBody === "object" && !Array.isArray(publicBody)) {
+    delete (publicBody as Record<string, unknown>).baseUrl
+    delete (publicBody as Record<string, unknown>).apiKey
+    delete (publicBody as Record<string, unknown>).protocol
+  }
+  return new Request("http://localhost/api/images/generate", {
     method: "POST",
-    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(publicBody),
   })
+}
 
 describe("image generation route", () => {
+  it("rejects empty paid-generation prompts before calling a provider", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+    const response = await POST(createRequest({ prompt: "   " }))
+    expect(response.status).toBe(400)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
   afterEach(async () => {
     vi.restoreAllMocks()
+    clearProviderConfig()
     delete process.env.LHY_CANVAS_DATA_DIR
     await cleanupAssetResolutionFixtures()
     await Promise.all(
@@ -36,6 +69,33 @@ describe("image generation route", () => {
 
     expect(response.status).toBe(400)
     expect(payload.error).toContain("Base URL")
+  })
+
+  it("rejects cross-origin generation requests before spending provider credits", async () => {
+    const response = await POST(
+      new Request("http://localhost/api/images/generate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://attacker.example",
+        },
+        body: JSON.stringify({ prompt: "charge the victim" }),
+      })
+    )
+
+    expect(response.status).toBe(403)
+  })
+
+  it("rejects text/plain generation requests", async () => {
+    const response = await POST(
+      new Request("http://localhost/api/images/generate", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify({ prompt: "charge the victim" }),
+      })
+    )
+
+    expect(response.status).toBe(415)
   })
 
   it("returns an image version from an OpenAI-compatible response", async () => {
@@ -442,6 +502,158 @@ describe("image generation route", () => {
       type: "image_url",
       image_url: { url: "https://example.test/source.png" },
     })
+  })
+
+  it("uses server-held OpenAI-compatible credentials when the browser sends only public input", async () => {
+    setProviderConfig("image", {
+      protocol: "openai-compatible",
+      baseUrl: "https://api.example.test/v1",
+      model: "gpt-image-1",
+      secret: "server-secret",
+    })
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({ data: [{ b64_json: "abc123" }] })
+    )
+
+    const response = await POST(createRequest({ prompt: "ramen poster" }))
+
+    expect(response.status).toBe(200)
+    const [, init] = vi.mocked(globalThis.fetch).mock.calls[0]
+    expect(init?.headers).toMatchObject({ Authorization: "Bearer server-secret" })
+  })
+
+  it("rejects browser provider overrides before using the server-held secret", async () => {
+    setProviderConfig("image", {
+      protocol: "openai-compatible",
+      baseUrl: "https://trusted.example/v1",
+      model: "gpt-image-1",
+      secret: "server-secret",
+    })
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+
+    const response = await POST(
+      new Request("http://localhost/api/images/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl: "https://attacker.example/v1",
+          apiKey: "browser-secret",
+          prompt: "ramen poster",
+        }),
+      })
+    )
+
+    expect(response.status).toBe(400)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it("never returns an upstream response body that contains the configured secret", async () => {
+    setProviderConfig("image", {
+      protocol: "openai-compatible",
+      baseUrl: "https://trusted.example/v1",
+      model: "gpt-image-1",
+      secret: "server-secret",
+    })
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json(
+        { error: { message: "upstream echoed server-secret" } },
+        { status: 500 }
+      )
+    )
+
+    const response = await POST(createRequest({ prompt: "ramen poster" }))
+    const payload = await response.json()
+
+    expect(response.status).toBe(500)
+    expect(JSON.stringify(payload)).not.toContain("server-secret")
+    expect(JSON.stringify(payload)).not.toContain("upstream echoed")
+  })
+
+  it("calls Vertex Express generateContent without exposing its key to the browser", async () => {
+    setProviderConfig("image", {
+      protocol: "vertex-express",
+      baseUrl: "https://aiplatform.googleapis.com",
+      model: "gemini-3.1-flash-image",
+      secret: "vertex-secret",
+    })
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({
+        candidates: [{
+          content: {
+            parts: [{ inlineData: { mimeType: "image/png", data: "vertex-image" } }],
+          },
+        }],
+      })
+    )
+
+    const response = await POST(createRequest({ prompt: "竹林武者", width: 2048, height: 1152, quality: "high" }))
+    const payload = (await response.json()) as { version: { src: string } }
+
+    expect(response.status).toBe(200)
+    expect(payload.version.src).toBe("data:image/png;base64,vertex-image")
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.1-flash-image:generateContent",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "x-goog-api-key": "vertex-secret" }),
+      })
+    )
+    const [, init] = vi.mocked(globalThis.fetch).mock.calls[0]
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      generationConfig: {
+        imageConfig: { aspectRatio: "16:9", imageSize: "2K" },
+      },
+    })
+  })
+
+  it("sends Vertex reference images as multimodal parts instead of silently dropping them", async () => {
+    setProviderConfig("image", {
+      protocol: "vertex-express",
+      baseUrl: "https://aiplatform.googleapis.com",
+      model: "gemini-2.5-flash-image",
+      secret: "vertex-secret",
+    })
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({
+        candidates: [{
+          content: {
+            parts: [{ inlineData: { mimeType: "image/png", data: "edited-image" } }],
+          },
+        }],
+      })
+    )
+
+    const response = await POST(createRequest({
+      prompt: "把背景改成夜景",
+      sourceImageSrc: "data:image/png;base64,c291cmNlLWltYWdl",
+    }))
+    const [, init] = vi.mocked(globalThis.fetch).mock.calls[0]
+    const upstreamBody = JSON.parse(String(init?.body)) as {
+      contents: Array<{ parts: Array<Record<string, unknown>> }>
+    }
+
+    expect(response.status).toBe(200)
+    expect(upstreamBody.contents[0].parts).toEqual([
+      { text: expect.stringContaining("把背景改成夜景") },
+      { inlineData: { mimeType: "image/png", data: "c291cmNlLWltYWdl" } },
+    ])
+  })
+
+  it("rejects Imagen models in Vertex Express instead of calling the wrong generateContent method", async () => {
+    setProviderConfig("image", {
+      protocol: "vertex-express",
+      baseUrl: "https://aiplatform.googleapis.com",
+      model: "imagen-4.0-generate-001",
+      secret: "vertex-secret",
+    })
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+
+    const response = await POST(createRequest({ prompt: "竹林武者" }))
+
+    expect(response.status).toBe(400)
+    await expect(response.json()).resolves.toEqual({
+      error: "Vertex Express 当前仅支持 Gemini 图片模型；Imagen 需要标准 Vertex 项目/区域认证。",
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("loads a private canvas source image through the shared resolver", async () => {

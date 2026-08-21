@@ -4,6 +4,7 @@ import type { AgentTask } from "@/lib/canvas-agent/task-schema"
 
 import {
   getAgentPromptReviewState,
+  getAgentTaskProgress,
   getAgentTaskResultText,
   isAgentCapabilityIntroduction,
   isAgentTaskTerminal,
@@ -149,7 +150,7 @@ describe("agent view model", () => {
     ).toBeUndefined()
   })
 
-  it("keeps active tasks in the thinking state without an assistant result", () => {
+  it("publishes a structured polling progress message for active tasks", () => {
     const planned = {
       ...task("planned", "planning", "2026-07-26T08:00:00.000Z"),
       interpretation: {
@@ -174,8 +175,22 @@ describe("agent view model", () => {
 
     const messages = tasksToThreadMessages([planned])
 
-    expect(messages).toHaveLength(1)
-    expect(messages[0]).toMatchObject({ role: "user" })
+    expect(getAgentTaskProgress(planned)).toMatchObject({
+      status: "planning",
+      statusLabel: "规划步骤",
+      streamMode: "polling",
+    })
+    expect(messages).toHaveLength(2)
+    expect(messages[1]).toMatchObject({
+      role: "assistant",
+      metadata: {
+        custom: {
+          taskId: "planned",
+          messageKind: "progress",
+          streamMode: "polling",
+        },
+      },
+    })
   })
 
   it("shows a review message without auto-running a task that awaits confirmation", () => {

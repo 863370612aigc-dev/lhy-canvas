@@ -4,6 +4,8 @@ import { z } from "zod"
 import { isCanvasAgentEnabled } from "../../../../../../lib/canvas-agent/feature-flags"
 import { runAgentTaskTick } from "../../../../../../lib/canvas-agent/orchestrator"
 import { AgentTaskNotFoundError } from "../../../../../../lib/canvas-agent/task-store"
+import { resolveProviderConfig } from "../../../../../../lib/server/provider-config"
+import { validateJsonSameOriginWrite } from "../../../../../../lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -11,7 +13,6 @@ type RouteContext = {
   params: Promise<{ taskId: string }>
 }
 
-const optionalCredential = z.string().max(20_000).optional()
 const requestSchema = z.object({
   conversationHistory: z
     .array(
@@ -22,38 +23,43 @@ const requestSchema = z.object({
     )
     .max(12)
     .optional(),
-  textCredentials: z
-    .object({
-      baseUrl: optionalCredential,
-      apiKey: optionalCredential,
-      model: optionalCredential,
-    })
-    .optional(),
-  imageCredentials: z
-    .object({
-      baseUrl: optionalCredential,
-      apiKey: optionalCredential,
-      model: optionalCredential,
-    })
-    .optional(),
-  videoCredentials: z
-    .object({
-      provider: optionalCredential,
-      videoBaseUrl: optionalCredential,
-      videoApiKey: optionalCredential,
-      videoModel: optionalCredential,
-    })
-    .optional(),
-})
+  textModel: z.string().trim().min(1).max(512).optional(),
+  imageModel: z.string().trim().min(1).max(512).optional(),
+  videoModel: z.string().trim().min(1).max(512).optional(),
+}).strict()
 
 function unavailable() {
   return NextResponse.json({ error: "Not found" }, { status: 404 })
+}
+
+function actionableError(error: unknown, secrets: readonly string[]): string {
+  const message = error instanceof Error ? error.message : ""
+  if (message.includes("未配置完整")) return "文字 Provider 未配置完整，请检查地址、模型和服务端 Key"
+  if (message.includes("请求超时")) return "文字模型请求超时，请检查网络和 Provider 地址"
+  if (message.includes("请求失败")) {
+    return secrets.filter(Boolean).reduce(
+      (safeMessage, secret) => safeMessage.replaceAll(secret, "[REDACTED_SECRET]"),
+      message,
+    )
+  }
+  return "Agent 运行失败，请检查 Provider 配置、模型和网络"
+}
+
+function mediaProtocol(protocol: "openai-compatible" | "anthropic" | "vertex-express"):
+  "openai-compatible" | "vertex-express" | undefined {
+  return protocol === "anthropic" ? undefined : protocol
 }
 
 export async function POST(request: Request, context: RouteContext) {
   if (!isCanvasAgentEnabled()) {
     return unavailable()
   }
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
+  const textProvider = resolveProviderConfig("text")
+  const imageProvider = resolveProviderConfig("image")
+  const videoProvider = resolveProviderConfig("video")
 
   try {
     const { taskId } = await context.params
@@ -61,9 +67,29 @@ export async function POST(request: Request, context: RouteContext) {
     const task = await runAgentTaskTick(taskId, {
       apiOrigin: new URL(request.url).origin,
       conversationHistory: input.conversationHistory,
-      textCredentials: input.textCredentials,
-      imageCredentials: input.imageCredentials,
-      videoCredentials: input.videoCredentials,
+      textCredentials: textProvider
+        ? {
+            protocol: textProvider.protocol,
+            baseUrl: textProvider.baseUrl,
+            apiKey: textProvider.secret,
+            model: input.textModel ?? textProvider.model,
+          }
+        : undefined,
+      imageCredentials: imageProvider
+        ? {
+            configured: Boolean(
+              mediaProtocol(imageProvider.protocol) &&
+                imageProvider.baseUrl &&
+                imageProvider.secret
+            ),
+            model: input.imageModel ?? imageProvider.model,
+          }
+        : undefined,
+      videoCredentials: videoProvider
+        ? {
+            videoModel: input.videoModel ?? videoProvider.model,
+          }
+        : undefined,
     })
     return NextResponse.json({ task })
   } catch (error) {
@@ -75,7 +101,11 @@ export async function POST(request: Request, context: RouteContext) {
     }
     return NextResponse.json(
       {
-        error: error instanceof Error ? error.message : "Failed to run Agent task",
+        error: actionableError(error, [
+          textProvider?.secret ?? "",
+          imageProvider?.secret ?? "",
+          videoProvider?.secret ?? "",
+        ]),
       },
       { status: 500 }
     )

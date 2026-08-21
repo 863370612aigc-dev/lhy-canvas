@@ -1,0 +1,141 @@
+/** @vitest-environment jsdom */
+
+import { cleanup, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { GenerationPanel } from "./generation-panel"
+
+const originalFetch = globalThis.fetch
+
+beforeEach(() => {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  })
+  globalThis.fetch = vi.fn().mockResolvedValue(
+    Response.json({ running: false, managed: false, url: "" })
+  )
+})
+
+afterEach(() => {
+  cleanup()
+  globalThis.fetch = originalFetch
+  vi.restoreAllMocks()
+})
+
+describe("GenerationPanel node model picker", () => {
+  it("opens reusable image generation settings from the footer summary", async () => {
+    const user = userEvent.setup()
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }} x={20} y={40} mode="image"
+        prompt="一只纸雕狐狸" status="idle" statusDetail="" referenceImages={[]}
+        onPromptChange={vi.fn()} onReferenceImagesChange={vi.fn()} onFill={vi.fn()}
+      />,
+    )
+    await user.click(screen.getByRole("button", { name: "图片生成参数" }))
+    expect(screen.getByRole("dialog", { name: "图片生成参数" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "标准画质" })).toBeTruthy()
+  })
+
+  it("shows the node model choices and reports a per-node change", async () => {
+    const user = userEvent.setup()
+    const onModelChange = vi.fn()
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt="一只纸雕狐狸"
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        modelId="openai/gpt-image-1"
+        availableModels={["openai/gpt-image-1", "seedream-5-pro"]}
+        onModelChange={onModelChange}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    const picker = screen.getByRole("combobox", { name: "节点模型" })
+    expect((picker as HTMLSelectElement).value).toBe("openai/gpt-image-1")
+    expect(screen.getAllByRole("option", { name: "seedream-5-pro" })).toHaveLength(1)
+
+    await user.selectOptions(picker, "seedream-5-pro")
+    expect(onModelChange).toHaveBeenCalledWith("seedream-5-pro")
+  })
+
+  it("allows generation when the prompt is supplied by an upstream data node", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt=""
+        hasResolvedPrompt
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    expect((screen.getByRole("button", { name: "生成图片" }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it("blocks generation while an upstream data source is missing", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt="本地补充"
+        dataState="missing"
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    expect((screen.getByRole("button", { name: "生成图片" }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole("status", { name: "上游引用缺失，请重新连接后生成" })).toBeTruthy()
+  })
+
+  it("opens a viewport editor from the top-right expand control", async () => {
+    const user = userEvent.setup()
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt="竹林中的两位武者"
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "放大 Prompt 输入框" }))
+    expect(screen.getByRole("dialog", { name: "放大 Prompt 输入框" })).toBeTruthy()
+    expect((screen.getByRole("textbox", { name: "放大 Prompt" }) as HTMLTextAreaElement).value).toBe("竹林中的两位武者")
+  })
+})

@@ -3,6 +3,7 @@ import { join } from "node:path"
 
 import { readCanvasAssetUrl } from "../../canvas/asset-storage"
 import type { VideoGenerationProvider, VideoGenerationRequest } from "@/lib/video-generation/types"
+import { isVolcengineArkHost } from "./provider-host"
 
 const normalizeBaseUrl = (baseUrl: string) => baseUrl.replace(/\/+$/, "")
 const VIDEO_DEBUG_LOG_PATH = join(process.cwd(), ".next", "asui-video-debug.log")
@@ -79,19 +80,6 @@ function extractStatus(payload: unknown): string {
   return typeof value === "string" ? value.toLowerCase() : ""
 }
 
-function extractError(payload: unknown): string | null {
-  if (!payload || typeof payload !== "object") return null
-  const record = payload as Record<string, unknown>
-  const data = record.data && typeof record.data === "object" ? (record.data as Record<string, unknown>) : null
-  const error = record.error ?? record.message ?? data?.error ?? data?.message
-  if (typeof error === "string") return error
-  if (error && typeof error === "object") {
-    const errorRecord = error as Record<string, unknown>
-    return typeof errorRecord.message === "string" ? errorRecord.message : JSON.stringify(errorRecord)
-  }
-  return null
-}
-
 function findVideoUrl(value: unknown): string | null {
   if (!value || typeof value !== "object") return null
   if (Array.isArray(value)) {
@@ -114,37 +102,19 @@ function findVideoUrl(value: unknown): string | null {
   return null
 }
 
-function summarizePayloadKeys(value: unknown, depth = 0): string {
-  if (!value || typeof value !== "object" || depth > 2) return ""
-  if (Array.isArray(value)) {
-    return value
-      .slice(0, 2)
-      .map((item, index) => `[${index}]${summarizePayloadKeys(item, depth + 1)}`)
-      .filter(Boolean)
-      .join("; ")
-  }
-
-  const record = value as Record<string, unknown>
-  return Object.entries(record)
-    .slice(0, 12)
-    .map(([key, nested]) => {
-      const nestedKeys = summarizePayloadKeys(nested, depth + 1)
-      return nestedKeys ? `${key}(${nestedKeys})` : key
-    })
-    .join(", ")
-}
-
 async function createVideoTask(request: VideoGenerationRequest) {
   const baseUrl = normalizeBaseUrl(request.videoBaseUrl ?? "")
   const model = request.videoModel?.trim()
   const apiKey = request.videoApiKey?.trim()
-  if (!baseUrl || !apiKey || !model) {
+  if (!baseUrl || !apiKey || !model || !isVolcengineArkHost(baseUrl)) {
     throw new Error("缺少视频生成 API 配置")
   }
 
   const duration = Math.min(15, Math.max(4, Math.round(Number(request.durationSeconds) || 4)))
   const resolution = request.resolution || "720p"
-  const prompt = `${request.prompt?.trim() || "让图片自然动起来"} --resolution ${resolution} --duration ${duration}`
+  const sourcePrompt = request.prompt?.trim()
+  if (!sourcePrompt) throw new Error("视频生成提示词不能为空")
+  const prompt = `${sourcePrompt} --resolution ${resolution} --duration ${duration}`
   const content: Array<Record<string, unknown>> = [{ type: "text", text: prompt }]
 
   if (request.sourceImageSrc) {
@@ -189,13 +159,9 @@ async function createVideoTask(request: VideoGenerationRequest) {
     duration,
     resolution,
     imageCount: content.filter((item) => item.type === "image_url").length,
-    taskId: extractTaskId(payload),
-    taskStatus: extractStatus(payload),
-    keys: summarizePayloadKeys(payload),
-    error: extractError(payload),
   })
   if (!response.ok) {
-    throw new Error(extractError(payload) ?? `视频任务创建失败：HTTP ${response.status}`)
+    throw new Error(`视频任务创建失败：HTTP ${response.status}`)
   }
 
   const taskId = extractTaskId(payload)
@@ -217,13 +183,9 @@ async function readVideoTaskOnce({ taskId, baseUrl, apiKey }: { taskId: string; 
     await writeVideoDebug("poll-response", {
       ok: response.ok,
       statusCode: response.status,
-      taskId,
-      taskStatus: extractStatus(payload),
       hasVideoUrl: false,
-      keys: summarizePayloadKeys(payload),
-      error: extractError(payload),
     })
-    throw new Error(extractError(payload) ?? `视频任务查询失败：HTTP ${response.status}`)
+    throw new Error(`视频任务查询失败：HTTP ${response.status}`)
   }
 
   const status = extractStatus(payload)
@@ -231,21 +193,17 @@ async function readVideoTaskOnce({ taskId, baseUrl, apiKey }: { taskId: string; 
   await writeVideoDebug("poll-response", {
     ok: response.ok,
     statusCode: response.status,
-    taskId,
-    taskStatus: status || "unknown",
     hasVideoUrl: Boolean(videoUrl),
-    keys: summarizePayloadKeys(payload),
-    error: extractError(payload),
   })
   const successStatuses = ["succeeded", "success", "done", "completed"]
   if (videoUrl && ["", ...successStatuses].includes(status)) {
     return { videoUrl, status: status || "succeeded", payload }
   }
   if (successStatuses.includes(status)) {
-    throw new Error(`视频任务已完成，但没有找到视频地址。返回字段：${summarizePayloadKeys(payload) || "空返回"}`)
+    throw new Error("视频任务已完成，但没有找到视频地址")
   }
   if (["failed", "error", "cancelled", "canceled"].includes(status)) {
-    throw new Error(extractError(payload) ?? `视频任务失败：${status}`)
+    throw new Error(`视频任务失败：${status}`)
   }
   return { taskId, status: status || "running", payload }
 }
@@ -277,9 +235,7 @@ export const arkSeedanceProvider: VideoGenerationProvider = {
     resolution: true,
   },
   canHandle: (request) => {
-    const baseUrl = request.videoBaseUrl ?? ""
-    const model = request.videoModel ?? ""
-    return /ark\.cn|volces\.com|byte/i.test(baseUrl) || /seedance|doubao/i.test(model)
+    return isVolcengineArkHost(request.videoBaseUrl)
   },
   createTask: async (request) => {
     const task = await createVideoTask(request)
@@ -292,7 +248,7 @@ export const arkSeedanceProvider: VideoGenerationProvider = {
   pollTask: async (request) => {
     const baseUrl = normalizeBaseUrl(request.videoBaseUrl ?? "")
     const apiKey = request.videoApiKey?.trim()
-    if (!baseUrl || !apiKey) {
+    if (!baseUrl || !apiKey || !isVolcengineArkHost(baseUrl)) {
       throw new Error("缺少视频生成 API 配置")
     }
     const result = await readVideoTaskOnce({ taskId: request.taskId, baseUrl, apiKey })

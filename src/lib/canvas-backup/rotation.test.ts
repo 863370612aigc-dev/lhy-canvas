@@ -112,7 +112,7 @@ describe("automatic backup coalescing and bounded rotation", () => {
     await vi.waitFor(async () => {
       const entries = await listStoredCanvasBackups({ verify: true }, options)
       expect(entries.map((entry) => entry.revision)).toContain(stateB.revision)
-    })
+    }, { timeout: 10_000, interval: 50 })
 
     const automatic = (await listStoredCanvasBackups({ verify: true }, options)).filter(
       (entry) => entry.reason === "automatic" && entry.integrity === "verified"

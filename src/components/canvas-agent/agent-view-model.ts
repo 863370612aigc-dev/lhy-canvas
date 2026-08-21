@@ -2,6 +2,24 @@ import type { ThreadMessage } from "@assistant-ui/react"
 
 import type { AgentTask } from "@/lib/canvas-agent/task-schema"
 
+const AGENT_TASK_STATUS_LABELS: Readonly<
+  Record<AgentTask["status"], string>
+> = {
+  queued: "队列中",
+  understanding: "理解需求",
+  "reading-skill": "读取 Skill",
+  "reading-canvas": "读取画布",
+  "compiling-prompt": "整理提示词",
+  "awaiting-confirmation": "等待确认",
+  planning: "规划步骤",
+  executing: "生成中",
+  "writing-canvas": "写回画布",
+  completed: "完成",
+  "partially-completed": "部分完成",
+  failed: "失败",
+  cancelled: "取消",
+}
+
 const TERMINAL_STATUSES = new Set<AgentTask["status"]>([
   "completed",
   "partially-completed",
@@ -17,6 +35,52 @@ const PROMPT_EXECUTION_STATUSES = new Set<AgentTask["status"]>([
 
 export function isAgentTaskTerminal(task: AgentTask) {
   return TERMINAL_STATUSES.has(task.status)
+}
+
+export type AgentTaskProgress = {
+  readonly status: AgentTask["status"]
+  readonly statusLabel: string
+  readonly streamMode: "polling"
+  readonly completedStages: readonly string[]
+  readonly activeStep?: {
+    readonly id: string
+    readonly title: string
+    readonly status: string
+  }
+}
+
+export function getAgentTaskProgress(task: AgentTask): AgentTaskProgress {
+  const completedStages = [
+    ...new Set(
+      task.history
+        .map((event) => event.status)
+        .filter(
+          (status) =>
+            status !== task.status &&
+            !isAgentTaskTerminal({ ...task, status })
+        )
+        .map((status) => AGENT_TASK_STATUS_LABELS[status])
+    ),
+  ]
+  const activeStep = task.executionPlan?.steps.find(
+    (step) => step.id === task.activeStepId
+  )
+
+  return {
+    status: task.status,
+    statusLabel: AGENT_TASK_STATUS_LABELS[task.status],
+    streamMode: "polling",
+    completedStages,
+    ...(activeStep
+      ? {
+          activeStep: {
+            id: activeStep.id,
+            title: activeStep.title,
+            status: activeStep.status,
+          },
+        }
+      : {}),
+  }
 }
 
 export function getAgentPromptReviewState(
@@ -209,6 +273,32 @@ export function tasksToThreadMessages(
         !isAgentTaskTerminal(task) &&
         task.status !== "awaiting-confirmation"
       ) {
+        const progress = getAgentTaskProgress(task)
+        messages.push({
+          id: `${task.id}-assistant-progress`,
+          role: "assistant" as const,
+          content: [
+            {
+              type: "text" as const,
+              text: progress.statusLabel,
+            },
+          ],
+          status: { type: "running" as const },
+          createdAt: new Date(task.updatedAt),
+          metadata: {
+            unstable_state: null,
+            unstable_annotations: [],
+            unstable_data: [],
+            steps: [],
+            custom: {
+              taskId: task.id,
+              taskStatus: task.status,
+              messageKind: "progress",
+              streamMode: progress.streamMode,
+              progress,
+            },
+          },
+        })
         return messages
       }
 

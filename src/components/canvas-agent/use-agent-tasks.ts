@@ -245,23 +245,11 @@ export function useAgentTasks({
                   : tasks,
                 foregroundTask.id
               ),
-              textCredentials: {
-                baseUrl: config.textBaseUrl,
-                apiKey: config.textApiKey,
-                model:
-                  textModelByTaskRef.current.get(foregroundTask.id) ||
-                  config.textModel,
-              },
-              imageCredentials: {
-                baseUrl: config.baseUrl,
-                apiKey: config.apiKey,
-                model: config.model,
-              },
-              videoCredentials: {
-                videoBaseUrl: config.videoBaseUrl,
-                videoApiKey: config.videoApiKey,
-                videoModel: config.videoModel,
-              },
+              textModel:
+                textModelByTaskRef.current.get(foregroundTask.id) ||
+                config.textModel,
+              imageModel: config.model,
+              videoModel: config.videoModel,
             }),
           }
         )

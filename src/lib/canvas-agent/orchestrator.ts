@@ -422,7 +422,10 @@ function hasTextModelCredentials(credentials?: TextModelCredentials) {
 function hasImageGenerationCredentials(
   credentials?: ImageGenerationCredentials
 ) {
-  return Boolean(credentials?.baseUrl?.trim() && credentials.apiKey?.trim())
+  return Boolean(
+    credentials?.configured ||
+      (credentials?.baseUrl?.trim() && credentials.apiKey?.trim())
+  )
 }
 
 function hasVideoGenerationCredentials(

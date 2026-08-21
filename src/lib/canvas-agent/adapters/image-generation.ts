@@ -1,6 +1,8 @@
 import type { Bounds, ImageVersion } from "@/lib/canvas/types"
 
 export type ImageGenerationCredentials = {
+  configured?: boolean
+  protocol?: "openai-compatible" | "vertex-express"
   baseUrl?: string
   apiKey?: string
   model?: string
@@ -83,7 +85,7 @@ export function createImageGenerationAdapter({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            ...credentials,
+            model: credentials.model,
             prompt: composePrompt(input.prompt, input.negativePrompt),
             width: input.width,
             height: input.height,

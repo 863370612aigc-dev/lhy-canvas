@@ -1,8 +1,11 @@
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { BorderBeam } from "border-beam"
 import {
   ArrowUp,
+  ChevronDown,
   LoaderCircle,
+  Maximize2,
   Plus,
   Sparkles,
   Video,
@@ -12,7 +15,14 @@ import {
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { API_CONFIG_CHANGED_EVENT, readApiConfigFromSession } from "@/lib/canvas/api-config"
+import type { CanvasDataState } from "@/lib/canvas/data-graph"
+import {
+  DEFAULT_IMAGE_GENERATION_SETTINGS,
+  normalizeImageGenerationSettings,
+  type ImageGenerationSettings,
+} from "@/lib/canvas/image-generation-settings"
 import type { CanvasSelection, GenerationStatus, ReferenceImage } from "@/lib/canvas/types"
+import { ImageGenerationSettings as ImageGenerationSettingsControl } from "./image-generation-settings"
 
 const MAX_REFERENCE_IMAGES = 20
 const VIDEO_RESOLUTIONS = ["480p", "720p", "1080p", "4K"] as const
@@ -30,18 +40,26 @@ type GenerationPanelProps = {
   selection: CanvasSelection | null
   x?: number
   y?: number
+  width?: number
   mode?: "image" | "video"
   prompt: string
   status: GenerationStatus
   statusDetail: string
   referenceImages: ReferenceImage[]
   lockedReferenceImages?: ReferenceImage[]
+  hasResolvedPrompt?: boolean
+  dataState?: CanvasDataState
   videoDurationSeconds?: number
   videoResolution?: VideoResolution
+  modelId?: string
+  availableModels?: readonly string[]
+  imageGenerationSettings?: Partial<ImageGenerationSettings>
   onPromptChange: (value: string) => void
   onReferenceImagesChange: (images: ReferenceImage[]) => void
   onVideoDurationChange?: (value: number) => void
   onVideoResolutionChange?: (value: VideoResolution) => void
+  onModelChange?: (value: string) => void
+  onImageGenerationSettingsChange?: (value: ImageGenerationSettings) => void
   onFill: () => void
 }
 
@@ -67,22 +85,33 @@ export function GenerationPanel({
   selection,
   x,
   y,
+  width,
   mode = "image",
   prompt,
   status,
   statusDetail,
   referenceImages,
   lockedReferenceImages = [],
+  hasResolvedPrompt = false,
+  dataState = "fresh",
   videoDurationSeconds = 4,
   videoResolution = "720p",
+  modelId,
+  availableModels = [],
+  imageGenerationSettings,
   onPromptChange,
   onReferenceImagesChange,
   onVideoDurationChange,
   onVideoResolutionChange,
+  onModelChange,
+  onImageGenerationSettingsChange,
   onFill,
 }: GenerationPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const promptInputRef = useRef<HTMLTextAreaElement | null>(null)
+  const [isPromptExpanded, setIsPromptExpanded] = useState(false)
   const [modelLabel, setModelLabel] = useState("本地生图")
+  const generationSettings = normalizeImageGenerationSettings({ ...DEFAULT_IMAGE_GENERATION_SETTINGS, ...imageGenerationSettings })
   const [cutoutService, setCutoutService] = useState<{
     running: boolean
     managed: boolean
@@ -95,10 +124,28 @@ export function GenerationPanel({
   const selectedHolder = selection?.kind === "holder"
   const isVideoMode = mode === "video"
   const showVideoStatus = isVideoMode && Boolean(statusDetail) && status !== "error"
-  const footerLabel = showVideoStatus ? statusDetail : truncateModelLabel(modelLabel)
+  const activeModel = modelId?.trim() || modelLabel
+  const modelChoices = [...new Set([activeModel, ...availableModels.map((model) => model.trim())])].filter(Boolean)
+  const footerLabel = showVideoStatus ? statusDetail : truncateModelLabel(activeModel)
   const visibleReferenceImages = [...lockedReferenceImages, ...referenceImages]
   const serviceText = cutoutService?.running ? "抠图已启用" : "抠图未启动"
-  const canSubmit = Boolean((selectedHolder || isVideoMode) && prompt.trim() && !isBusy)
+  const canSubmit = Boolean(
+    (selectedHolder || isVideoMode) &&
+      (prompt.trim() || hasResolvedPrompt) &&
+      dataState !== "missing" &&
+      !isBusy
+  )
+
+  useEffect(() => {
+    if (!isPromptExpanded) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      setIsPromptExpanded(false)
+      queueMicrotask(() => promptInputRef.current?.focus())
+    }
+    document.addEventListener("keydown", closeOnEscape)
+    return () => document.removeEventListener("keydown", closeOnEscape)
+  }, [isPromptExpanded])
 
   const readReferenceFile = (file: File) =>
     new Promise<ReferenceImage>((resolve, reject) => {
@@ -126,10 +173,10 @@ export function GenerationPanel({
     const syncApiMode = () => {
       const config = readApiConfigFromSession()
       if (isVideoMode) {
-        setModelLabel(config.videoBaseUrl.trim() && config.videoApiKey.trim() ? config.videoModel : "视频未配置")
+        setModelLabel(config.videoBaseUrl.trim() && config.videoConfigured ? config.videoModel : "视频未配置")
         return
       }
-      setModelLabel(config.baseUrl.trim() && config.apiKey.trim() ? config.model : "本地生图")
+      setModelLabel(config.baseUrl.trim() && config.imageConfigured ? config.model : "本地生图")
     }
 
     syncApiMode()
@@ -218,8 +265,21 @@ export function GenerationPanel({
           }}
         />
         <div className="generation-panel-prompt-wrap">
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            className="generation-panel-expand-button"
+            aria-label="放大 Prompt 输入框"
+            title="放大输入"
+            onClick={() => setIsPromptExpanded(true)}
+          >
+            <Maximize2 className="size-3.5" />
+          </Button>
           <Textarea
+            ref={promptInputRef}
             id="generation-prompt-floating"
+            aria-label={isVideoMode ? "视频 Prompt" : "图片 Prompt"}
             value={prompt}
             onChange={(event) => onPromptChange(event.target.value)}
             onKeyDown={(event) => {
@@ -237,6 +297,15 @@ export function GenerationPanel({
           )}
           {statusDetail && status !== "error" && !isVideoMode && (
             <p className="generation-panel-status-message bg-muted text-muted-foreground">{statusDetail}</p>
+          )}
+          {dataState === "missing" && (
+            <p
+              className="generation-panel-status-message is-missing"
+              role="status"
+              aria-label="上游引用缺失，请重新连接后生成"
+            >
+              上游引用缺失，请重新连接后生成
+            </p>
           )}
         </div>
 
@@ -321,11 +390,36 @@ export function GenerationPanel({
           </Button>
           <div
             className="generation-panel-bottom-item generation-panel-model-item font-medium"
-            title={showVideoStatus ? statusDetail : modelLabel}
+            title={showVideoStatus ? statusDetail : activeModel}
           >
             <Sparkles className="size-3.5" />
-            <span>{footerLabel}</span>
+            {showVideoStatus ? (
+              <span>{footerLabel}</span>
+            ) : (
+              <>
+                <select
+                  aria-label="节点模型"
+                  value={activeModel}
+                  disabled={isBusy || !onModelChange}
+                  onChange={(event) => onModelChange?.(event.target.value)}
+                >
+                  {modelChoices.map((model) => (
+                    <option key={model} value={model}>{model}</option>
+                  ))}
+                </select>
+                <ChevronDown className="generation-panel-model-chevron size-3" aria-hidden="true" />
+              </>
+            )}
           </div>
+          {!isVideoMode && (
+            <ImageGenerationSettingsControl
+              value={generationSettings}
+              disabled={isBusy}
+              onChange={(next) => {
+                onImageGenerationSettingsChange?.(next)
+              }}
+            />
+          )}
           {!isVideoMode && (
             <Button
               type="button"
@@ -370,20 +464,53 @@ export function GenerationPanel({
           zIndex: 40,
           left: x,
           top: y,
-          width: 683,
+          width: width ?? 640,
           maxWidth: "calc(100% - 2rem)",
         }
       : undefined
 
   if (!floatingStyle) return null
 
+  const expandedPrompt = isPromptExpanded && typeof document !== "undefined"
+    ? createPortal(
+        <div className="canvas-editor-overlay" role="dialog" aria-modal="true" aria-label="放大 Prompt 输入框">
+          <section className="canvas-editor-overlay__surface">
+            <header>
+              <strong>{isVideoMode ? "视频 Prompt" : "图片 Prompt"}</strong>
+              <button
+                type="button"
+                aria-label="关闭放大 Prompt 输入框"
+                onClick={() => {
+                  setIsPromptExpanded(false)
+                  queueMicrotask(() => promptInputRef.current?.focus())
+                }}
+              >
+                <X size={18} />
+              </button>
+            </header>
+            <textarea
+              autoFocus
+              aria-label="放大 Prompt"
+              value={prompt}
+              placeholder={isVideoMode ? "描述图片要如何运动" : "输入生成或修改指令"}
+              onChange={(event) => onPromptChange(event.currentTarget.value)}
+            />
+          </section>
+        </div>,
+        document.body
+      )
+    : null
+
   return (
-    <aside
-      className="generation-panel-floating"
-      style={floatingStyle}
-      onPointerDown={(event) => event.stopPropagation()}
-    >
-      {renderComposer()}
-    </aside>
+    <>
+      <aside
+        className="generation-panel-floating"
+        style={floatingStyle}
+        onPointerDown={(event) => event.stopPropagation()}
+      >
+        {renderComposer()}
+      </aside>
+      {expandedPrompt}
+    </>
   )
 }

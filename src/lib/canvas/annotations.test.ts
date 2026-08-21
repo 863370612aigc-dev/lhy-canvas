@@ -1,9 +1,23 @@
 import { describe, expect, it } from "vitest"
 
-import { buildAnnotationFeedbackItems, validateSameAnnotationTarget } from "./annotations"
+import {
+  buildAnnotationFeedbackItems,
+  isCanvasAnnotationShape,
+  validateSameAnnotationTarget,
+} from "./annotations"
 
 describe("canvas annotation generation helpers", () => {
   const source = { imageId: "shape:image", versionId: "version-1" }
+
+  it("keeps ordinary arrows as annotations and excludes internal data links", () => {
+    expect(isCanvasAnnotationShape({ type: "arrow", meta: {} })).toBe(true)
+    expect(
+      isCanvasAnnotationShape({
+        type: "arrow",
+        meta: { kind: "data-link", sourceNodeId: "image", targetNodeId: "video" },
+      })
+    ).toBe(false)
+  })
 
   it("accepts annotations that target the same image version", () => {
     expect(

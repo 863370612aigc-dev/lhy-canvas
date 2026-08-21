@@ -1,13 +1,23 @@
-import { describe, expect, it } from "vitest"
+/** @vitest-environment jsdom */
+
+import { beforeEach, describe, expect, it } from "vitest"
 
 import {
+  clearApiConfig,
   DEFAULT_API_CONFIG,
   maskApiKey,
   normalizeImageModelName,
   parseApiConfig,
+  readApiConfigFromSession,
+  saveApiConfigToSession,
 } from "./api-config"
 
 describe("api config", () => {
+  beforeEach(() => {
+    clearApiConfig()
+    window.localStorage.clear()
+    window.sessionStorage.clear()
+  })
   it("falls back to defaults for empty or invalid config", () => {
     expect(parseApiConfig(null)).toEqual(DEFAULT_API_CONFIG)
     expect(parseApiConfig("{broken")).toEqual(DEFAULT_API_CONFIG)
@@ -35,11 +45,70 @@ describe("api config", () => {
     ).toEqual({
       ...DEFAULT_API_CONFIG,
       baseUrl: "https://image.example.com/v1",
-      apiKey: "sk-image",
+      apiKey: "",
       model: "gpt-image-1",
       videoBaseUrl: "https://video.example.com/v1",
-      videoApiKey: "sk-video",
+      videoApiKey: "",
       videoModel: "kling-v2.1",
+    })
+  })
+
+  it("drops every legacy browser-stored secret while preserving public provider metadata", () => {
+    window.sessionStorage.setItem(
+      "asui-ai-canvas:api-config",
+      JSON.stringify({
+          textProvider: "vertex-express",
+          textBaseUrl: "https://aiplatform.googleapis.com",
+          textApiKey: "must-not-survive",
+          apiKey: "must-not-survive",
+          videoApiKey: "must-not-survive",
+          textConfigured: true,
+      })
+    )
+
+    expect(readApiConfigFromSession()).toMatchObject({
+      textProvider: "vertex-express",
+      textBaseUrl: "https://aiplatform.googleapis.com",
+      textApiKey: "",
+      apiKey: "",
+      videoApiKey: "",
+      textConfigured: false,
+    })
+    expect(window.sessionStorage.getItem("asui-ai-canvas:api-config")).not.toContain("must-not-survive")
+  })
+
+  it("never serializes credentials into browser storage", () => {
+    saveApiConfigToSession({
+      ...DEFAULT_API_CONFIG,
+      textApiKey: "text-secret",
+      apiKey: "image-secret",
+      videoApiKey: "video-secret",
+    })
+
+    const saved = window.sessionStorage.getItem("asui-ai-canvas:api-config") ?? ""
+    expect(saved).not.toContain("text-secret")
+    expect(saved).not.toContain("image-secret")
+    expect(saved).not.toContain("video-secret")
+    expect(JSON.parse(saved)).toMatchObject({ textApiKey: "", apiKey: "", videoApiKey: "" })
+  })
+
+  it("keeps server readiness only in page memory so reloads cannot trust a dead process", () => {
+    saveApiConfigToSession({
+      ...DEFAULT_API_CONFIG,
+      textConfigured: true,
+      imageConfigured: true,
+      videoConfigured: true,
+    })
+
+    expect(readApiConfigFromSession()).toMatchObject({
+      textConfigured: true,
+      imageConfigured: true,
+      videoConfigured: true,
+    })
+    expect(parseApiConfig(window.sessionStorage.getItem("asui-ai-canvas:api-config"))).toMatchObject({
+      textConfigured: false,
+      imageConfigured: false,
+      videoConfigured: false,
     })
   })
 

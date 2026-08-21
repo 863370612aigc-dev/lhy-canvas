@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { createAgentTask } from "../../../../../../lib/canvas-agent/task-machine"
 import { createStoredAgentTask } from "../../../../../../lib/canvas-agent/task-store"
+import { clearProviderConfig } from "../../../../../../lib/server/provider-config"
 
 import { POST } from "./route"
 
@@ -20,12 +21,14 @@ beforeEach(async () => {
 afterEach(async () => {
   delete process.env.ASUI_AGENT_ROOT_DIR
   delete process.env.NEXT_PUBLIC_CANVAS_AGENT_ENABLED
+  clearProviderConfig()
   await rm(root, { recursive: true, force: true })
 })
 
 function request(body: unknown) {
   return new Request("http://localhost/api/agent/tasks/task-run/run", {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   })
 }
@@ -33,7 +36,7 @@ function request(body: unknown) {
 const context = { params: Promise.resolve({ taskId: "task-run" }) }
 
 describe("/api/agent/tasks/[taskId]/run", () => {
-  it("advances one tick without persisting temporary credentials", async () => {
+  it("advances one tick with public model overrides only", async () => {
     await createStoredAgentTask(
       createAgentTask({ userInstruction: "生成海报" }, { id: "task-run" })
     )
@@ -42,8 +45,8 @@ describe("/api/agent/tasks/[taskId]/run", () => {
         conversationHistory: [
           { role: "user", content: "previous-private-message" },
         ],
-        textCredentials: { apiKey: "text-route-secret" },
-        imageCredentials: { apiKey: "route-secret" },
+        textModel: "reasoning-model",
+        imageModel: "image-model",
       }),
       context
     )
@@ -55,14 +58,14 @@ describe("/api/agent/tasks/[taskId]/run", () => {
 
     expect(response.status).toBe(200)
     expect(payload.task.status).toBe("understanding")
-    expect(taskFile).not.toContain("route-secret")
-    expect(taskFile).not.toContain("text-route-secret")
+    expect(taskFile).not.toContain("reasoning-model")
+    expect(taskFile).not.toContain("image-model")
     expect(taskFile).not.toContain("previous-private-message")
   })
 
-  it("rejects malformed credentials", async () => {
+  it("rejects browser-supplied credentials even when they are strings", async () => {
     const response = await POST(
-      request({ imageCredentials: { apiKey: 42 } }),
+      request({ imageCredentials: { apiKey: "browser-secret" } }),
       context
     )
 

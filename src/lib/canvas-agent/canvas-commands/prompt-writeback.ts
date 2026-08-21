@@ -20,6 +20,17 @@ type WriteAgentPromptToCanvasDependencies = {
   now?: () => string
 }
 
+const MAX_CANVAS_PROMPT_CONTENT = 8_192
+const MAX_PROMPT_NODE_HEIGHT = 960
+const PROMPT_COLLAPSE_NOTICE =
+  "\n\n【内容预览】完整提示词已折叠，请在 Agent 右侧展开查看。"
+
+function promptPreviewContent(content: string) {
+  if (content.length <= MAX_CANVAS_PROMPT_CONTENT) return content
+  const available = MAX_CANVAS_PROMPT_CONTENT - PROMPT_COLLAPSE_NOTICE.length
+  return `${content.slice(0, available).trimEnd()}${PROMPT_COLLAPSE_NOTICE}`
+}
+
 function promptContent(compiledPrompt: CompiledPrompt) {
   const outputSections = compiledPrompt.outputs.map((output, index) => {
     const label =
@@ -155,7 +166,10 @@ function estimatedPromptHeight(content: string) {
       (total, line) => total + Math.max(1, Math.ceil(line.length / 28)),
       0
     )
-  return Math.max(460, 168 + estimatedLines * 21)
+  return Math.min(
+    MAX_PROMPT_NODE_HEIGHT,
+    Math.max(460, 168 + estimatedLines * 21)
+  )
 }
 
 function promptBounds(
@@ -190,7 +204,7 @@ function storyboardPromptCommands(
     : viewportBounds.x + 64
   const baseY = sourceBounds ? sourceBounds.y : viewportBounds.y + 64
   const contents = compiledPrompt.outputs.map((_, index) =>
-    storyboardPromptContent(compiledPrompt, index)
+    promptPreviewContent(storyboardPromptContent(compiledPrompt, index))
   )
   const heights = contents.map(estimatedPromptHeight)
   const uniformHeight = Math.max(...heights)
@@ -241,7 +255,7 @@ function ianXiaoheiPromptCommands(
     : viewportBounds.x + 64
   const baseY = sourceBounds ? sourceBounds.y : viewportBounds.y + 64
   const contents = compiledPrompt.outputs.map((_, index) =>
-    ianXiaoheiPromptContent(compiledPrompt, index)
+    promptPreviewContent(ianXiaoheiPromptContent(compiledPrompt, index))
   )
   const heights = contents.map(estimatedPromptHeight)
   const uniformHeight = Math.max(...heights)
@@ -293,6 +307,7 @@ export async function writeAgentPromptToCanvas(
     : isImageTo3d
       ? imageTo3dPromptContent(task.compiledPrompt)
       : promptContent(task.compiledPrompt)
+  const previewContent = content ? promptPreviewContent(content) : content
   const otherOccupiedBounds = occupiedBounds.filter(
     (bounds) => bounds.taskId !== task.id
   )
@@ -317,9 +332,9 @@ export async function writeAgentPromptToCanvas(
           title: isImageTo3d
             ? "图片转 3D 规格"
             : promptNodeTitle(task.compiledPrompt),
-          content,
+          content: previewContent,
           bounds: offsetBoundsGroupToAvoidOverlaps(
-            [promptBounds(content, sourceBounds, viewportBounds)],
+            [promptBounds(previewContent, sourceBounds, viewportBounds)],
             otherOccupiedBounds,
             64
           )[0],

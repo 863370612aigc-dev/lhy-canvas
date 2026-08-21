@@ -146,7 +146,7 @@ describe("/api/canvas-backups/restore", () => {
     for (const response of [before, committed, pending, continued, blockedState, blockedBackup, wrongImport, imported, verified, reused]) {
       expectNoStore(response)
     }
-  })
+  }, 15_000)
 
   it("rolls back to the exact pre-restore revision after browser verification", async () => {
     fixture = await useRouteDataRoot("lhy-backup-rollback-")

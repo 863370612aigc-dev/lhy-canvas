@@ -92,6 +92,8 @@ describe("CanvasAddNodeMenu", () => {
     await user.keyboard("{ArrowDown}")
     expect(document.activeElement?.textContent).toContain("视频")
     await user.keyboard("{ArrowDown}")
+    expect(document.activeElement?.textContent).toContain("脚本")
+    await user.keyboard("{ArrowDown}")
     expect(document.activeElement?.textContent).toContain("上传")
     await user.keyboard("{ArrowDown}")
     expect(document.activeElement?.textContent).toContain("文本")

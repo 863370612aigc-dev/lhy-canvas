@@ -102,7 +102,7 @@ export function SkillPicker({
       setIsModelReady(
         Boolean(
           config.textBaseUrl.trim() &&
-            config.textApiKey.trim() &&
+            config.textConfigured &&
             config.textModel.trim()
         )
       )

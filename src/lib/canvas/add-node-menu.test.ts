@@ -37,7 +37,7 @@ describe("add node menu groups", () => {
     const available = allItems()
       .filter((item) => item.available)
       .map((item) => item.id)
-    expect(available).toEqual<AddNodeMenuItemId[]>(["text", "image", "video", "upload"])
+    expect(available).toEqual<AddNodeMenuItemId[]>(["text", "image", "video", "script", "upload"])
   })
 
   it("badges every unavailable item and never badges an available one", () => {

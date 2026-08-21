@@ -103,6 +103,19 @@ describe("persistVideoGenerationResult", () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
+  it("persists a bounded provider base64 video result without a remote download", async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), "asui-video-data-result-"))
+    roots.push(dataRoot)
+    const fetchImpl = vi.fn()
+    const result = await persistVideoGenerationResult({
+      src: `data:video/mp4;base64,${Buffer.from(TINY_MP4).toString("base64")}`,
+      taskId: "vertex-bytes",
+    }, { dataRoot, fetchImpl })
+
+    expect(result.src).toMatch(/^\/canvas-assets\/[a-f0-9]{64}\.mp4$/)
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it("rejects non-video and timed-out provider responses", async () => {
     const dataRoot = await mkdtemp(join(tmpdir(), "asui-video-errors-"))
     roots.push(dataRoot)
@@ -137,6 +150,30 @@ describe("persistVideoGenerationResult", () => {
         { dataRoot, fetchImpl: timeoutFetch, timeoutMs: 5 }
       )
     ).rejects.toThrow("超时")
+  })
+
+  it.each([
+    "https://127.0.0.1/video.mp4",
+    "https://169.254.169.254/latest/meta-data",
+    "http://10.0.0.8/private.mp4",
+  ])("rejects private or plaintext provider result URLs: %s", async (src) => {
+    const fetchImpl = vi.fn()
+    await expect(persistVideoGenerationResult({ src, taskId: "ssrf" }, { fetchImpl })).rejects.toThrow(/安全|保存|地址/)
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it("validates every redirect before downloading provider media", async () => {
+    const dataRoot = await mkdtemp(join(tmpdir(), "asui-video-redirect-"))
+    roots.push(dataRoot)
+    const fetchImpl = vi.fn().mockResolvedValueOnce(new Response(null, {
+      status: 302,
+      headers: { location: "https://127.0.0.1/private.mp4" },
+    }))
+    await expect(persistVideoGenerationResult({
+      src: "https://provider.test/result.mp4",
+      taskId: "redirect-ssrf",
+    }, { dataRoot, fetchImpl })).rejects.toThrow(/安全|保存|地址/)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
   it("rejects an AVIF ISO-BMFF payload declared as video/mp4", async () => {

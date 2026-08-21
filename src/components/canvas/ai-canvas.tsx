@@ -2,6 +2,8 @@
 
 import dynamic from "next/dynamic"
 import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
@@ -40,8 +42,8 @@ import {
 import { LoaderCircle, Plus, Scissors, Sparkles, Video } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { LhyBrand } from "@/components/brand/lhy-brand"
 import { CanvasGenerationStatusOverlay } from "@/components/canvas/canvas-generation-status-overlay"
+import { CANVAS_NODE_INTERACTIVE_SELECTOR } from "@/components/canvas/canvas-node-shell"
 import {
   CanvasBackupDialog,
   createCanvasBackupDialogOperations,
@@ -52,10 +54,19 @@ import { CanvasAddNodeMenu } from "@/components/canvas/canvas-add-node-menu"
 import { CanvasAgentReopenHandle } from "@/components/canvas/canvas-agent-reopen-handle"
 import {
   buildAddNodeMenuGroups,
+  clampAddNodeMenuPosition,
   shouldOpenAddNodeMenu,
   type AddNodeMenuItemId,
 } from "@/lib/canvas/add-node-menu"
 import { CanvasIdleDotGrid } from "@/components/canvas/canvas-idle-dot-grid"
+import { CanvasMediaNodeOverlay } from "@/components/canvas/canvas-media-node-chrome"
+import { ScriptNodeCard } from "@/components/canvas/script-node-card"
+import { TextNodeCard } from "@/components/canvas/text-node-card"
+import { TldrawProjectMenu } from "@/components/canvas/tldraw-project-menu"
+import {
+  CanvasNodeLinkLayer,
+  type CanvasNodeLink,
+} from "@/components/canvas/canvas-node-link-layer"
 import {
   CanvasMainToolbar,
   CanvasMainToolbarContext,
@@ -93,12 +104,58 @@ import type {
 } from "@/lib/canvas-agent/context/schema"
 import {
   buildAnnotationFeedbackItems,
+  isCanvasAnnotationShape,
   validateSameAnnotationTarget,
   type AnnotationFeedbackItem,
   type ResolvedAnnotation,
 } from "@/lib/canvas/annotations"
-import { readApiConfigFromSession } from "@/lib/canvas/api-config"
+import {
+  CanvasDataGraphError,
+  computeCanvasDataNodeRevision,
+  connectCanvasDataNodes,
+  getCanvasDataPorts,
+  markCanvasDownstreamStale,
+  parseCanvasDataInputs,
+  readCanvasDataState,
+  reconcileCanvasDataGraphState,
+  refreshCanvasDataNode,
+  removeCanvasDataInput,
+  withCanvasDataGraphMeta,
+  type CanvasDataEdge,
+  type CanvasDataGraphNode,
+  type CanvasDataNodeKind,
+  type CanvasDataState,
+  type CanvasDataType,
+} from "@/lib/canvas/data-graph"
+import {
+  resolveCanvasPromptTransfer,
+  type CanvasTextTransferInput,
+} from "@/lib/canvas/data-transfer"
+import {
+  API_CONFIG_CHANGED_EVENT,
+  readApiConfigFromSession,
+} from "@/lib/canvas/api-config"
 import { expandBounds, findClearPlacement, intersects, normalizeBounds } from "@/lib/canvas/geometry"
+import { findNonOverlappingNodePlacement } from "@/lib/canvas/node-placement"
+import { convertNativeTextShapeToAiTextNode } from "@/lib/canvas/text-node-migration"
+import { connectorAttraction } from "@/lib/canvas/connector-motion"
+import { installBrowserZoomGuard } from "@/lib/canvas/browser-zoom-guard"
+import {
+  DEFAULT_IMAGE_GENERATION_SETTINGS,
+  imageDimensionsForSettings,
+  normalizeImageGenerationSettings,
+  type ImageGenerationSettings,
+  type ImageQuality,
+} from "@/lib/canvas/image-generation-settings"
+import { getWorkflowPresetPlacement } from "@/lib/canvas/workflow-presets"
+import { hasUsableCanvasTextPrompt } from "@/lib/canvas/generation-readiness"
+import {
+  boundedAutoFocusZoom,
+  generationPanelScaleForZoom,
+  generationPanelWidthForViewport,
+  getDockedPanelRevealBounds,
+  placeFloatingPanel,
+} from "@/lib/canvas/floating-panel"
 import {
   fitImportedImageCanvasSize,
   insetCanvasMediaBounds,
@@ -141,6 +198,26 @@ import {
 } from "@/lib/canvas-backup/version-graph"
 import { resolveCanvasSizePreset, type CanvasSizePresetId } from "@/lib/canvas/size-presets"
 import { normalizeCanvasSize } from "@/lib/canvas/size"
+import { resizeCanvasNodeSize } from "@/lib/canvas/canvas-node-resize"
+import { getCanvasSizeBarPosition } from "@/lib/canvas/size-bar-position"
+import {
+  MODEL_CATALOG_CHANGED_EVENT,
+  listCatalogModels,
+  readModelCatalogFromSession,
+} from "@/lib/canvas/model-catalog"
+import {
+  buildNodeModelChoices,
+  resolveNodeModelId,
+  withNodeModelId,
+} from "@/lib/canvas/node-model"
+import {
+  STORYBOARD_SCHEMA_VERSION,
+  buildStoryboardShotPrompt,
+  compileStoryboardContent,
+  createStoryboardShotsFromText,
+  parseStoryboardShots,
+  type StoryboardShot,
+} from "@/lib/canvas/storyboard"
 import { getSliceDisplaySize, layoutSliceResults } from "@/lib/canvas-slicing/layout"
 import {
   sliceMetadataSchema,
@@ -184,13 +261,22 @@ const CANVAS_AGENT_ENABLED = ["1", "true", "yes", "on"].includes(
 )
 
 const DEFAULT_HOLDER_SIZE: CanvasSize = { width: 360, height: 480 }
-const ANNOTATION_TYPES = new Set(["arrow", "draw", "text", "highlight", "geo"])
 const ASUI_META_VERSION = 1
 const MAX_REFERENCE_IMAGE_BYTES = 18 * 1024 * 1024
 const MAX_REFERENCE_IMAGE_EDGE = 1800
 const QIAOMU_FONT_URL = "/fonts/PingFangQiaoMuTi.ttf"
 const IMAGE_CANVAS_NAME = "图片画布"
 const VIDEO_CANVAS_NAME = "视频画布"
+const SCRIPT_CANVAS_NAME = "结构化脚本"
+const SCRIPT_NODE_WIDTH = 560
+const SCRIPT_NODE_HEIGHT = 640
+const TEXT_CANVAS_NAME = "AI 文本"
+const TEXT_NODE_WIDTH = 380
+const TEXT_NODE_HEIGHT = 360
+const STORYBOARD_IMAGE_WIDTH = 280
+const STORYBOARD_IMAGE_HEIGHT = 373
+const STORYBOARD_IMAGE_GAP = 48
+const STORYBOARD_EXPANDED_EVENT = "asui:storyboard-expanded"
 const TLDRAW_ASSET_URLS = {
   fonts: {
     tldraw_draw: QIAOMU_FONT_URL,
@@ -215,6 +301,10 @@ const isVideoNodeShape = (shape?: TLShape | null) => {
 }
 const isAgentPromptShape = (shape?: TLShape | null) =>
   shapeMeta(shape).kind === "agent-prompt"
+const isTextNodeShape = (shape?: TLShape | null) =>
+  shapeMeta(shape).kind === "text-node"
+const isScriptNodeShape = (shape?: TLShape | null) =>
+  shapeMeta(shape).kind === "script-node"
 const is3dPreviewShape = (shape?: TLShape | null) => {
   const meta = shapeMeta(shape)
   return meta.kind === "3d-preview" || meta.asuiNode === "3d-preview"
@@ -224,12 +314,127 @@ const is3dModelShape = (shape?: TLShape | null) => {
   return meta.kind === "3d-model" || meta.asuiNode === "3d-model"
 }
 
+function expandScriptNodeToImageNodes(editor: Editor, scriptShapeId: TLShapeId) {
+  const scriptShape = editor.getShape(scriptShapeId)
+  const scriptBounds = editor.getShapePageBounds(scriptShapeId)
+  if (!scriptShape || !scriptBounds || !isScriptNodeShape(scriptShape)) return
+
+  const shots = parseStoryboardShots(shapeMeta(scriptShape).storyboardShots).filter(
+    (shot) => shot.visual.trim()
+  )
+  if (shots.length === 0) return
+
+  const existingByShotId = new Map(
+    editor.getCurrentPageShapes().flatMap((candidate) => {
+      const meta = shapeMeta(candidate)
+      return isImageHolderShape(candidate) &&
+        meta.storyboardSourceNodeId === scriptShapeId &&
+        typeof meta.storyboardShotId === "string"
+        ? [[meta.storyboardShotId, candidate] as const]
+        : []
+    })
+  )
+  const targetIds: TLShapeId[] = []
+  const obstacles = getRootCanvasObstacles(editor, new Set([scriptShapeId]))
+  let createdCount = 0
+
+  editor.markHistoryStoppingPoint("expand-script-storyboard")
+  shots.forEach((shot, index) => {
+    const prompt = buildStoryboardShotPrompt(shot)
+    const existing = existingByShotId.get(shot.id)
+    let targetId: TLShapeId
+
+    if (existing) {
+      targetId = existing.id as TLShapeId
+      const existingMeta = shapeMeta(existing)
+      editor.updateShape({
+        id: existing.id,
+        type: existing.type,
+        meta: {
+          ...existingMeta,
+          prompt:
+            existingMeta.promptSource === "manual" && typeof existingMeta.prompt === "string"
+              ? existingMeta.prompt
+              : prompt,
+          storyboardPrompt: prompt,
+          storyboardShotIndex: index,
+          storyboardShotTitle: shot.title,
+        },
+      })
+    } else {
+      targetId = createShapeId()
+      createdCount += 1
+      const desiredBounds = {
+        x: scriptBounds.x + scriptBounds.w + 96 + index * (STORYBOARD_IMAGE_WIDTH + STORYBOARD_IMAGE_GAP),
+        y: scriptBounds.y,
+        w: STORYBOARD_IMAGE_WIDTH,
+        h: STORYBOARD_IMAGE_HEIGHT,
+      }
+      const placement = findNonOverlappingNodePlacement({
+        desired: desiredBounds,
+        obstacles,
+        margin: STORYBOARD_IMAGE_GAP,
+      })
+      editor.createShape({
+        id: targetId,
+        type: "frame",
+        x: placement.x,
+        y: placement.y,
+        props: {
+          w: STORYBOARD_IMAGE_WIDTH,
+          h: STORYBOARD_IMAGE_HEIGHT,
+          name: `分镜 ${String(index + 1).padStart(2, "0")} · ${shot.title}`,
+          color: "blue",
+        },
+        meta: {
+          kind: "image-holder",
+          asuiNode: "image-holder",
+          asuiMetaVersion: ASUI_META_VERSION,
+          size: { width: STORYBOARD_IMAGE_WIDTH, height: STORYBOARD_IMAGE_HEIGHT },
+          sizePreset: "custom",
+          layoutMode: "storyboard",
+          creationMode: "storyboard-expansion",
+          modelId: readApiConfigFromSession().model,
+          prompt,
+          promptSource: "storyboard",
+          storyboardPrompt: prompt,
+          storyboardSourceNodeId: scriptShapeId,
+          storyboardShotId: shot.id,
+          storyboardShotIndex: index,
+          storyboardShotTitle: shot.title,
+        },
+      })
+      obstacles.push(placement)
+    }
+
+    const targetShape = editor.getShape(targetId)
+    const alreadyConnected = targetShape
+      ? parseCanvasDataInputs(shapeMeta(targetShape)).some(
+          (edge) => edge.sourceNodeId === scriptShapeId && edge.targetPortId === "prompt"
+        )
+      : false
+    if (!alreadyConnected) {
+      connectCanvasDataShapes(editor, scriptShapeId, targetId)
+    }
+    targetIds.push(targetId)
+  })
+
+  if (targetIds.length > 0) editor.select(...targetIds)
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(STORYBOARD_EXPANDED_EVENT, {
+      detail: { total: targetIds.length, created: createdCount },
+    }))
+  }
+}
+
 class AsuiFrameShapeUtil extends FrameShapeUtil {
   override hideResizeHandles(shape: TLFrameShape) {
     return (
       isImageHolderShape(shape) ||
       isVideoNodeShape(shape) ||
       isAgentPromptShape(shape) ||
+      isTextNodeShape(shape) ||
+      isScriptNodeShape(shape) ||
       is3dPreviewShape(shape) ||
       is3dModelShape(shape)
     )
@@ -240,6 +445,8 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
       isImageHolderShape(shape) ||
       isVideoNodeShape(shape) ||
       isAgentPromptShape(shape) ||
+      isTextNodeShape(shape) ||
+      isScriptNodeShape(shape) ||
       is3dPreviewShape(shape) ||
       is3dModelShape(shape)
     )
@@ -250,6 +457,8 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
       isImageHolderShape(shape) ||
       isVideoNodeShape(shape) ||
       isAgentPromptShape(shape) ||
+      isTextNodeShape(shape) ||
+      isScriptNodeShape(shape) ||
       is3dPreviewShape(shape) ||
       is3dModelShape(shape)
     )
@@ -260,6 +469,8 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
       !isImageHolderShape(shape) &&
       !isVideoNodeShape(shape) &&
       !isAgentPromptShape(shape) &&
+      !isTextNodeShape(shape) &&
+      !isScriptNodeShape(shape) &&
       !is3dPreviewShape(shape) &&
       !is3dModelShape(shape)
     ) {
@@ -361,6 +572,7 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
           {content}
           <HTMLContainer
             className="asui-agent-prompt-content"
+            data-canvas-node-interactive
             style={{ width: shape.props.w, height: shape.props.h }}
           >
             <div className="asui-agent-prompt-document">
@@ -398,8 +610,159 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
       )
     }
 
+    if (isTextNodeShape(shape)) {
+      const meta = shapeMeta(shape)
+      const config = readApiConfigFromSession()
+      const prompt = typeof meta.prompt === "string" ? meta.prompt : ""
+      const textContent = typeof meta.content === "string" ? meta.content : ""
+      const editorMode = meta.editorMode === "writing" || prompt || textContent
+        ? "writing"
+        : "starter"
+      const modelId = resolveNodeModelId(meta, config.textModel)
+      const modelChoices = buildNodeModelChoices({
+        catalogModels: listCatalogModels(readModelCatalogFromSession(), {
+          baseUrl: config.textBaseUrl,
+          modality: "text",
+        }),
+        currentModel: modelId,
+        fallbackModel: config.textModel,
+      })
+      const updateTextNode = (patch: Record<string, unknown>) => {
+        const current = this.editor.getShape(shape.id)
+        if (!current) return
+        this.editor.updateShape({
+          id: current.id,
+          type: current.type,
+          meta: {
+            ...shapeMeta(current),
+            ...patch,
+            kind: "text-node",
+            asuiNode: "text-node",
+            updatedAt: new Date().toISOString(),
+          },
+        })
+      }
+
+      return (
+        <div className="asui-text-node-frame">
+          {content}
+          <HTMLContainer
+            className="asui-text-node-container"
+            style={{ width: shape.props.w, height: shape.props.h }}
+          >
+            <TextNodeCard
+              mode={editorMode}
+              content={textContent}
+              modelId={modelId}
+              modelChoices={modelChoices}
+              onContentChange={(value) => updateTextNode({ content: value, prompt: value })}
+              onModelChange={(value) => updateTextNode({ modelId: value.trim() })}
+              onStartWriting={() => updateTextNode({ editorMode: "writing" })}
+              onCreateTextToVideo={() => createTextToVideoWorkflow(this.editor, shape.id)}
+              onCreateImageToPrompt={() => createImageToPromptWorkflow(this.editor, shape.id)}
+              onResize={(delta) => {
+                const next = resizeCanvasNodeSize({
+                  kind: "text",
+                  initial: { width: shape.props.w, height: shape.props.h },
+                  delta,
+                  zoom: this.editor.getZoomLevel(),
+                })
+                this.editor.updateShape({
+                  id: shape.id,
+                  type: shape.type,
+                  props: { w: next.width, h: next.height },
+                })
+              }}
+            />
+          </HTMLContainer>
+        </div>
+      )
+    }
+
+    if (isScriptNodeShape(shape)) {
+      const meta = shapeMeta(shape)
+      const sourceText = typeof meta.scriptSourceText === "string" ? meta.scriptSourceText : ""
+      const shots = parseStoryboardShots(meta.storyboardShots)
+      const updateScript = (nextSourceText: string, nextShots: StoryboardShot[]) => {
+        const current = this.editor.getShape(shape.id)
+        if (!current) return
+        this.editor.updateShape({
+          id: current.id,
+          type: current.type,
+          meta: {
+            ...shapeMeta(current),
+            kind: "script-node",
+            asuiNode: "script-node",
+            storyboardSchemaVersion: STORYBOARD_SCHEMA_VERSION,
+            scriptSourceText: nextSourceText,
+            storyboardShots: nextShots,
+            content: nextShots.length > 0
+              ? compileStoryboardContent(nextShots)
+              : nextSourceText.trim(),
+            updatedAt: new Date().toISOString(),
+          },
+        })
+      }
+
+      return (
+        <div className="asui-script-node-frame">
+          {content}
+          <HTMLContainer
+            className="asui-script-node-container"
+            style={{ width: shape.props.w, height: shape.props.h }}
+          >
+            <ScriptNodeCard
+              sourceText={sourceText}
+              shots={shots}
+              onSourceTextChange={(value) => updateScript(value, shots)}
+              onSplit={() => {
+                const nextShots = createStoryboardShotsFromText(sourceText, {
+                  existingShots: shots,
+                })
+                updateScript(sourceText, nextShots)
+              }}
+              onAddShot={() => updateScript(sourceText, [
+                ...shots,
+                {
+                  id: globalThis.crypto?.randomUUID?.() ?? `storyboard-shot-${Date.now()}`,
+                  title: `镜头 ${String(shots.length + 1).padStart(2, "0")}`,
+                  visual: "",
+                  dialogue: "",
+                  durationSeconds: 5,
+                },
+              ])}
+              onUpdateShot={(shotId, patch) => updateScript(
+                sourceText,
+                shots.map((shot) => shot.id === shotId ? { ...shot, ...patch } : shot)
+              )}
+              onRemoveShot={(shotId) => updateScript(
+                sourceText,
+                shots.filter((shot) => shot.id !== shotId)
+              )}
+              onExpand={() => expandScriptNodeToImageNodes(this.editor, shape.id)}
+              onResize={(delta) => {
+                const next = resizeCanvasNodeSize({
+                  kind: "script",
+                  initial: { width: shape.props.w, height: shape.props.h },
+                  delta,
+                  zoom: this.editor.getZoomLevel(),
+                })
+                this.editor.updateShape({
+                  id: shape.id,
+                  type: shape.type,
+                  props: { w: next.width, h: next.height },
+                })
+              }}
+            />
+          </HTMLContainer>
+        </div>
+      )
+    }
+
     const isAsuiNode = isImageHolderShape(shape) || isVideoNodeShape(shape)
     const kind = isVideoNodeShape(shape) ? "video" : "image"
+    const nodeMeta = shapeMeta(shape)
+    const dataState = readCanvasDataState(nodeMeta)
     // Shape util components are invoked as reactive React components by tldraw.
     // eslint-disable-next-line react-hooks/rules-of-hooks
     const isEmpty = useValue(
@@ -415,7 +778,7 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
 
     return (
       <div
-        className={`asui-node-frame asui-node-frame--${kind}${isSliceResultShape(shape) ? " asui-node-frame--slice" : ""}`}
+        className={`asui-node-frame asui-node-frame--${kind}${isSliceResultShape(shape) ? " asui-node-frame--slice" : ""}${dataState === "stale" ? " is-data-stale" : ""}`}
       >
         {content}
         {isEmpty && (
@@ -439,7 +802,7 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
   }
 
   override getIndicatorPath(shape: TLFrameShape) {
-    if (isAgentPromptShape(shape)) {
+    if (isAgentPromptShape(shape) || isTextNodeShape(shape) || isScriptNodeShape(shape)) {
       const path = new Path2D()
       path.roundRect(0, 0, shape.props.w, shape.props.h, 18)
       return path
@@ -461,6 +824,7 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
 
 const TLDRAW_COMPONENTS = {
   ImageToolbar: null,
+  PageMenu: TldrawProjectMenu,
   QuickActions: CanvasQuickActions,
   StylePanel: null,
   Toolbar: CanvasMainToolbar,
@@ -635,11 +999,38 @@ const toBounds = (box: { x: number; y: number; w: number; h: number }): Bounds =
   h: box.h,
 })
 
+function getRootCanvasObstacles(editor: Editor, excludedIds = new Set<TLShapeId>()) {
+  const pageId = editor.getCurrentPageId()
+  return editor.getCurrentPageShapes().flatMap((shape) => {
+    if (shape.parentId !== pageId || excludedIds.has(shape.id as TLShapeId)) return []
+    const bounds = editor.getShapePageBounds(shape.id)
+    return bounds ? [toBounds(bounds)] : []
+  })
+}
+
+function placeRootCanvasNode(
+  editor: Editor,
+  desired: Bounds,
+  options: {
+    direction?: "right" | "left" | "below"
+    margin?: number
+    excludedIds?: Set<TLShapeId>
+  } = {}
+) {
+  return findNonOverlappingNodePlacement({
+    desired,
+    obstacles: getRootCanvasObstacles(editor, options.excludedIds),
+    direction: options.direction,
+    margin: options.margin,
+  })
+}
+
 type ConnectorSide = "left" | "right"
 
 type FloatingPanelPosition = {
   x: number
   y: number
+  width: number
 }
 
 type NodeConnectorMenu = {
@@ -656,12 +1047,31 @@ type NodeConnectorDrag = {
   start: { x: number; y: number }
   current: { x: number; y: number }
   active: boolean
+  targetShapeId?: TLShapeId
+  validation?: "valid" | "invalid"
+  validationMessage?: string
 }
 
-type CanvasNodeLink = {
-  id: string
-  source: { x: number; y: number }
-  target: { x: number; y: number }
+type SelectedCanvasDataNode = {
+  id: TLShapeId
+  kind: CanvasDataNodeKind
+  bounds: Bounds
+  inputEdges: CanvasDataEdge[]
+  dataState: CanvasDataState
+  selected: boolean
+  hasOutput: boolean
+  size?: CanvasSize
+  zoom: number
+}
+
+type CanvasDataNodeOverlay = SelectedCanvasDataNode
+
+type CanvasDataInputSummary = {
+  edgeId: string
+  sourceNodeId: TLShapeId
+  label: string
+  dataType: CanvasDataType
+  status: "current" | "stale" | "missing"
 }
 
 type CanvasSlicingSession = {
@@ -695,22 +1105,71 @@ function getViewportShapeBounds(editor: Editor, shapeId: TLShapeId): Bounds | nu
 }
 
 function getFloatingPanelPosition(bounds: Bounds): FloatingPanelPosition {
-  const panelWidth = 683
-  const margin = 16
-  const canvasViewportWidth =
-    typeof document === "undefined"
-      ? 1024
-      : document.querySelector(".canvas-app-shell")?.getBoundingClientRect().width ?? window.innerWidth
-  const preferredX = bounds.x + bounds.w / 2 - panelWidth / 2
-  const x = Math.min(
-    Math.max(margin, preferredX),
-    Math.max(margin, canvasViewportWidth - panelWidth - margin)
-  )
-
+  const panelHeight = 190
+  const viewport = getCanvasAppViewportSize()
+  const canvasViewportWidth = viewport.width
+  const panelWidth = generationPanelWidthForViewport(canvasViewportWidth)
   return {
-    x,
-    y: Math.max(margin, bounds.y + bounds.h + 14),
+    ...placeFloatingPanel({
+      bounds,
+      viewport,
+      panel: { width: panelWidth, height: panelHeight },
+    }),
+    width: panelWidth,
   }
+}
+
+function getCanvasAppViewportSize() {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return { width: 1024, height: 768 }
+  }
+
+  const bounds = document.querySelector<HTMLElement>(".canvas-app-shell")?.getBoundingClientRect()
+  return {
+    width: Math.max(1, bounds?.width ?? window.innerWidth),
+    height: Math.max(1, bounds?.height ?? window.innerHeight),
+  }
+}
+
+function focusCanvasBounds(editor: Editor, bounds: Bounds, duration = 220) {
+  editor.zoomToBounds(bounds, {
+    inset: 80,
+    targetZoom: boundedAutoFocusZoom(editor.getZoomLevel()),
+    animation: { duration },
+  })
+}
+
+function focusCanvasShape(editor: Editor, shapeId: TLShapeId, duration = 220) {
+  const bounds = editor.getShapePageBounds(shapeId)
+  if (bounds) focusCanvasBounds(editor, toBounds(bounds), duration)
+}
+
+function revealDockedGenerationPanel(
+  editor: Editor,
+  shapeId: TLShapeId,
+  viewportBounds: Bounds
+) {
+  const panelHeight = 190
+  const gap = 14
+  const safeBottom = 80
+  const panelPosition = getFloatingPanelPosition(viewportBounds)
+  if (panelPosition.y + panelHeight <= window.innerHeight - safeBottom) return
+  const pageBounds = editor.getShapePageBounds(shapeId)
+  if (!pageBounds) return
+  editor.zoomToBounds(
+    getDockedPanelRevealBounds({
+      bounds: toBounds(pageBounds),
+      zoom: editor.getZoomLevel(),
+      panelHeight,
+      gap,
+      safeBottom,
+    }),
+    {
+      inset: 64,
+      targetZoom: Math.min(1, editor.getZoomLevel()),
+      animation: { duration: 220 },
+    }
+  )
 }
 
 function positionsMatch(
@@ -720,7 +1179,9 @@ function positionsMatch(
 ) {
   if (!current || !next) return current === next
 
-  return Math.abs(current.x - next.x) < tolerance && Math.abs(current.y - next.y) < tolerance
+  return Math.abs(current.x - next.x) < tolerance &&
+    Math.abs(current.y - next.y) < tolerance &&
+    Math.abs(current.width - next.width) < tolerance
 }
 
 function boundsMatch(current: Bounds | null, next: Bounds | null, tolerance = 0.25) {
@@ -785,7 +1246,9 @@ function getCanvasNodeFrameIdForDirectHit(editor: Editor, shape?: TLShape | null
     (
       isImageHolderShape(shape) ||
       isVideoNodeShape(shape) ||
-      isAgentPromptShape(shape)
+      isAgentPromptShape(shape) ||
+      isTextNodeShape(shape) ||
+      isScriptNodeShape(shape)
     )
   ) {
     return shape.id as TLShapeId
@@ -803,7 +1266,9 @@ function getCanvasNodeFrameIdForDirectHit(editor: Editor, shape?: TLShape | null
       (
         isImageHolderShape(parent) ||
         isVideoNodeShape(parent) ||
-        isAgentPromptShape(parent)
+        isAgentPromptShape(parent) ||
+        isTextNodeShape(parent) ||
+        isScriptNodeShape(parent)
       )
     ) {
       outermostCanvasNodeId = parent.id as TLShapeId
@@ -821,48 +1286,490 @@ function connectorAnchor(bounds: Bounds, side: ConnectorSide) {
   }
 }
 
-function getVideoNodeLinks(editor: Editor): CanvasNodeLink[] {
-  return editor
-    .getCurrentPageShapes()
-    .map((shape) => {
-      const meta = shapeMeta(shape)
-      if (meta.kind !== "video-node" && meta.asuiNode !== "video-node") return null
-      if (typeof meta.sourceShapeId !== "string") return null
+function getCanvasDataNodeKind(shape?: TLShape | null): CanvasDataNodeKind {
+  if (!shape) return "unknown"
+  const meta = shapeMeta(shape)
+  if (isImageHolderShape(shape) || shape.type === "image") return "image"
+  if (isVideoNodeShape(shape) || shape.type === "video") return "video"
+  if (isAgentPromptShape(shape) || isTextNodeShape(shape)) return "text"
+  if (meta.kind === "audio-node") return "audio"
+  if (meta.kind === "script-node") return "script"
+  if (meta.kind === "material-node") return "material"
+  if (is3dPreviewShape(shape)) return "preview-3d"
+  if (is3dModelShape(shape)) return "model-3d"
+  return "unknown"
+}
 
-      const sourceBounds = getViewportShapeBounds(editor, meta.sourceShapeId as TLShapeId)
-      const targetBounds = getViewportShapeBounds(editor, shape.id as TLShapeId)
-      if (!sourceBounds || !targetBounds) return null
+function followConnectorPointer(event: ReactPointerEvent<HTMLButtonElement>, anchor: { x: number; y: number }) {
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
+  const attraction = connectorAttraction({ pointer: { x: event.clientX, y: event.clientY }, anchor, reducedMotion })
+  event.currentTarget.style.setProperty("--connector-attract-x", `${attraction.x}px`)
+  event.currentTarget.style.setProperty("--connector-attract-y", `${attraction.y}px`)
+}
 
+function resetConnectorPointer(event: ReactPointerEvent<HTMLButtonElement>) {
+  event.currentTarget.style.setProperty("--connector-attract-x", "0px")
+  event.currentTarget.style.setProperty("--connector-attract-y", "0px")
+}
+
+function getCanvasDataNodeIdForShape(editor: Editor, shape?: TLShape | null): TLShapeId | null {
+  if (!shape) return null
+  if (getCanvasDataNodeKind(shape) !== "unknown" && shape.type === "frame") {
+    return shape.id as TLShapeId
+  }
+
+  let parentId = shape.parentId
+  while (String(parentId).startsWith("shape:")) {
+    const parent = editor.getShape(parentId as TLShapeId)
+    if (!parent) break
+    if (getCanvasDataNodeKind(parent) !== "unknown") return parent.id as TLShapeId
+    parentId = parent.parentId
+  }
+
+  return getCanvasDataNodeKind(shape) !== "unknown" ? (shape.id as TLShapeId) : null
+}
+
+function getCanvasDataNodeId(editor: Editor, shapeId: string | TLShapeId) {
+  return getCanvasDataNodeIdForShape(editor, editor.getShape(shapeId as TLShapeId))
+}
+
+function hasCanvasDataNodeOutput(editor: Editor, shape: TLShape, kind: CanvasDataNodeKind) {
+  const meta = shapeMeta(shape)
+  if (kind === "image") {
+    return shape.type === "image" || Boolean(getLatestImageShapeIdFromHolder(editor, shape.id as TLShapeId))
+  }
+  if (kind === "video") {
+    if (shape.type === "video") return true
+    const latestVideoShapeId = getStringMetaValue(meta, "latestVideoShapeId")
+    return Boolean(latestVideoShapeId && editor.getShape(latestVideoShapeId as TLShapeId))
+  }
+  if (kind === "text" || kind === "script") {
+    return Boolean(getStringMetaValue(meta, "content") || getStringMetaValue(meta, "agentPromptContent"))
+  }
+  return Boolean(getStringMetaValue(meta, "outputId"))
+}
+
+function getCanvasDataNodeRevision(shape: TLShape, kind: CanvasDataNodeKind) {
+  const meta = shapeMeta(shape)
+  if (shape.type === "image") {
+    return computeCanvasDataNodeRevision(kind, {
+      latestVersionId: meta.versionId,
+      latestImageShapeId: shape.id,
+    })
+  }
+  if (shape.type === "video") {
+    return computeCanvasDataNodeRevision(kind, {
+      latestVideoShapeId: shape.id,
+      videoTaskId: meta.taskId,
+    })
+  }
+  return computeCanvasDataNodeRevision(kind, meta)
+}
+
+function buildCanvasDataGraph(editor: Editor): CanvasDataGraphNode[] {
+  return editor.getCurrentPageShapes().flatMap((shape) => {
+    const kind = getCanvasDataNodeKind(shape)
+    if (kind === "unknown") return []
+    const canonicalId = getCanvasDataNodeIdForShape(editor, shape)
+    if (!canonicalId || canonicalId !== shape.id) return []
+    const meta = shapeMeta(shape)
+    return [{
+      id: shape.id,
+      kind,
+      revision: getCanvasDataNodeRevision(shape, kind),
+      inputEdges: parseCanvasDataInputs(meta),
+      dataState: readCanvasDataState(meta),
+      staleFromNodeIds: getStringArrayMetaValue(meta, "staleFromNodeIds"),
+      staleAt: getStringMetaValue(meta, "staleAt"),
+      hasOutput: hasCanvasDataNodeOutput(editor, shape, kind),
+    }]
+  })
+}
+
+function buildEffectiveCanvasDataGraph(editor: Editor): CanvasDataGraphNode[] {
+  return reconcileCanvasDataGraphState(buildCanvasDataGraph(editor))
+}
+
+function getEffectiveCanvasDataNodeState(
+  editor: Editor,
+  nodeId: TLShapeId
+): CanvasDataState {
+  return buildEffectiveCanvasDataGraph(editor).find((node) => node.id === nodeId)?.dataState ?? "fresh"
+}
+
+function dataGraphNodeChanged(current: CanvasDataGraphNode, next: CanvasDataGraphNode) {
+  return JSON.stringify({
+    inputEdges: current.inputEdges,
+    dataState: current.dataState,
+    staleFromNodeIds: current.staleFromNodeIds ?? [],
+    staleAt: current.staleAt ?? null,
+  }) !== JSON.stringify({
+    inputEdges: next.inputEdges,
+    dataState: next.dataState,
+    staleFromNodeIds: next.staleFromNodeIds ?? [],
+    staleAt: next.staleAt ?? null,
+  })
+}
+
+function persistCanvasDataGraphNodes(
+  editor: Editor,
+  currentNodes: CanvasDataGraphNode[],
+  nextNodes: CanvasDataGraphNode[]
+) {
+  const currentById = new Map(currentNodes.map((node) => [node.id, node]))
+  for (const nextNode of nextNodes) {
+    const current = currentById.get(nextNode.id)
+    if (!current || !dataGraphNodeChanged(current, nextNode)) continue
+    const shape = editor.getShape(nextNode.id as TLShapeId)
+    if (!shape) continue
+    editor.updateShape({
+      id: shape.id,
+      type: shape.type,
+      meta: withCanvasDataGraphMeta(shapeMeta(shape), nextNode),
+    })
+  }
+}
+
+function connectCanvasDataShapes(editor: Editor, sourceShapeId: TLShapeId, targetShapeId: TLShapeId) {
+  const sourceNodeId = getCanvasDataNodeId(editor, sourceShapeId)
+  const targetNodeId = getCanvasDataNodeId(editor, targetShapeId)
+  if (!sourceNodeId || !targetNodeId) {
+    throw new CanvasDataGraphError("missing-node", "找不到连线两端的节点")
+  }
+
+  const currentNodes = buildEffectiveCanvasDataGraph(editor)
+  const result = connectCanvasDataNodes({
+    nodes: currentNodes,
+    sourceNodeId,
+    targetNodeId,
+  })
+  const targetNode = result.nodes.find((node) => node.id === targetNodeId)
+  const targetShape = editor.getShape(targetNodeId)
+  if (!targetNode || !targetShape) {
+    throw new CanvasDataGraphError("missing-node", "找不到连线目标节点")
+  }
+  const targetMeta = shapeMeta(targetShape)
+  const legacySourceShapeId =
+    getCanvasDataNodeKind(targetShape) === "video" &&
+    result.edge.dataType === "image" &&
+    typeof targetMeta.sourceShapeId !== "string"
+      ? sourceNodeId
+      : getStringMetaValue(targetMeta, "sourceShapeId")
+
+  editor.updateShape({
+    id: targetShape.id,
+    type: targetShape.type,
+    meta: {
+      ...withCanvasDataGraphMeta(targetMeta, targetNode),
+      sourceShapeId: legacySourceShapeId ?? null,
+    },
+  })
+  return result.edge
+}
+
+function setTextNodeWritingMode(editor: Editor, textNodeId: TLShapeId) {
+  const shape = editor.getShape(textNodeId)
+  if (!shape) return
+  editor.updateShape({
+    id: shape.id,
+    type: shape.type,
+    meta: {
+      ...shapeMeta(shape),
+      editorMode: "writing",
+      updatedAt: new Date().toISOString(),
+    },
+  })
+}
+
+function focusCreatedWorkflow(
+  editor: Editor,
+  nodeIds: readonly TLShapeId[],
+  targetNodeId: TLShapeId
+) {
+  editor.select(...nodeIds)
+  const bounds = nodeIds
+    .map((nodeId) => editor.getShapePageBounds(nodeId))
+    .filter((value): value is NonNullable<typeof value> => Boolean(value))
+  if (bounds.length > 0) {
+    const left = Math.min(...bounds.map((value) => value.x))
+    const top = Math.min(...bounds.map((value) => value.y))
+    const right = Math.max(...bounds.map((value) => value.x + value.w))
+    const bottom = Math.max(...bounds.map((value) => value.y + value.h))
+    editor.zoomToBounds(
+      { x: left, y: top, w: right - left, h: bottom - top },
+      {
+        inset: 80,
+        targetZoom: Math.min(1, editor.getZoomLevel()),
+        animation: { duration: 220 },
+      }
+    )
+  }
+  window.setTimeout(() => {
+    if (!editor.getShape(targetNodeId)) return
+    editor.select(targetNodeId)
+  }, 240)
+}
+
+function createTextToVideoWorkflow(editor: Editor, textNodeId: TLShapeId) {
+  const bounds = editor.getShapePageBounds(textNodeId)
+  if (!bounds) return
+  const config = readApiConfigFromSession()
+  const planned = getWorkflowPresetPlacement("text-to-video", toBounds(bounds)).target
+  const placement = placeRootCanvasNode(editor, planned, {
+    direction: "right",
+    margin: 64,
+    excludedIds: new Set([textNodeId]),
+  })
+  const videoId = createShapeId()
+
+  editor.markHistoryStoppingPoint("create-text-to-video-workflow")
+  editor.createShape({
+    id: videoId,
+    type: "frame",
+    parentId: editor.getCurrentPageId(),
+    x: placement.x,
+    y: placement.y,
+    props: {
+      w: placement.w,
+      h: placement.h,
+      name: VIDEO_CANVAS_NAME,
+    },
+    meta: {
+      kind: "video-node",
+      asuiNode: "video-node",
+      asuiMetaVersion: ASUI_META_VERSION,
+      status: "draft",
+      creationMode: "text-to-video-preset",
+      modelId: config.videoModel,
+      prompt: "",
+    },
+  })
+
+  try {
+    setTextNodeWritingMode(editor, textNodeId)
+    connectCanvasDataShapes(editor, textNodeId, videoId)
+    focusCreatedWorkflow(editor, [textNodeId, videoId], videoId)
+  } catch (error) {
+    editor.deleteShape(videoId)
+    console.warn("Failed to create text-to-video workflow", error)
+  }
+}
+
+function createImageToPromptWorkflow(editor: Editor, textNodeId: TLShapeId) {
+  const bounds = editor.getShapePageBounds(textNodeId)
+  if (!bounds) return
+  const config = readApiConfigFromSession()
+  const planned = getWorkflowPresetPlacement("image-to-prompt", toBounds(bounds)).source
+  const placement = placeRootCanvasNode(editor, planned, {
+    direction: "left",
+    margin: 64,
+    excludedIds: new Set([textNodeId]),
+  })
+  const imageId = createShapeId()
+
+  editor.markHistoryStoppingPoint("create-image-to-prompt-workflow")
+  editor.createShape({
+    id: imageId,
+    type: "frame",
+    parentId: editor.getCurrentPageId(),
+    x: placement.x,
+    y: placement.y,
+    props: {
+      w: placement.w,
+      h: placement.h,
+      name: IMAGE_CANVAS_NAME,
+      color: "blue",
+    },
+    meta: {
+      kind: "image-holder",
+      asuiNode: "image-holder",
+      asuiMetaVersion: ASUI_META_VERSION,
+      size: { width: placement.w, height: placement.h },
+      sizePreset: "custom",
+      layoutMode: "manual",
+      modelId: config.model,
+      prompt: "",
+      creationMode: "image-to-prompt-preset",
+    },
+  })
+
+  try {
+    setTextNodeWritingMode(editor, textNodeId)
+    connectCanvasDataShapes(editor, imageId, textNodeId)
+    focusCreatedWorkflow(editor, [imageId, textNodeId], textNodeId)
+  } catch (error) {
+    editor.deleteShape(imageId)
+    console.warn("Failed to create image-to-prompt workflow", error)
+  }
+}
+
+function migrateLegacyCanvasDataInputs(editor: Editor) {
+  for (const shape of editor.getCurrentPageShapes()) {
+    if (!isVideoNodeShape(shape)) continue
+    const meta = shapeMeta(shape)
+    if (parseCanvasDataInputs(meta).length > 0 || typeof meta.sourceShapeId !== "string") continue
+    const sourceNodeId = getCanvasDataNodeId(editor, meta.sourceShapeId as TLShapeId)
+    if (!sourceNodeId) continue
+    try {
+      connectCanvasDataShapes(editor, sourceNodeId, shape.id as TLShapeId)
+      const nextShape = editor.getShape(shape.id)
+      if (!nextShape) continue
+      const nextMeta = shapeMeta(nextShape)
+      editor.updateShape({
+        id: nextShape.id,
+        type: nextShape.type,
+        meta: {
+          ...nextMeta,
+          dataState: "fresh",
+          staleFromNodeIds: [],
+          staleAt: null,
+        },
+      })
+    } catch (error) {
+      console.warn("Failed to migrate legacy canvas data input", error)
+    }
+  }
+}
+
+function syncCanvasDataGraphRevisions(editor: Editor, previousRevisions: Map<string, string>) {
+  const persistedNodes = buildCanvasDataGraph(editor)
+  const currentNodes = reconcileCanvasDataGraphState(persistedNodes)
+  persistCanvasDataGraphNodes(editor, persistedNodes, currentNodes)
+  const currentRevisions = new Map(currentNodes.map((node) => [node.id, node.revision]))
+  const changedNodeIds = [
+    ...currentNodes.flatMap((node) => {
+      const previous = previousRevisions.get(node.id)
+      return previous !== undefined && previous !== node.revision ? [node.id] : []
+    }),
+    ...Array.from(previousRevisions.keys()).filter((id) => !currentRevisions.has(id)),
+  ]
+
+  previousRevisions.clear()
+  for (const [id, revision] of currentRevisions) previousRevisions.set(id, revision)
+  if (changedNodeIds.length === 0) return
+
+  let nextNodes = currentNodes
+  for (const changedNodeId of changedNodeIds) {
+    if (currentRevisions.has(changedNodeId)) {
+      nextNodes = refreshCanvasDataNode(nextNodes, changedNodeId)
+    }
+  }
+  nextNodes = markCanvasDownstreamStale(nextNodes, changedNodeIds)
+  persistCanvasDataGraphNodes(editor, currentNodes, nextNodes)
+}
+
+function getCanvasDataNodeLinks(editor: Editor): CanvasNodeLink[] {
+  const nodes = buildEffectiveCanvasDataGraph(editor)
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+  const selectedNodeIds = new Set<string>(
+    editor.getSelectedShapeIds().flatMap((shapeId) => {
+      const nodeId = getCanvasDataNodeId(editor, shapeId)
+      return nodeId ? [nodeId] : []
+    })
+  )
+  return nodes.flatMap((targetNode) =>
+    targetNode.inputEdges.flatMap((edge) => {
+      const sourceNode = nodeById.get(edge.sourceNodeId)
+      const sourceBounds = getViewportShapeBounds(editor, edge.sourceNodeId as TLShapeId)
+      const targetBounds = getViewportShapeBounds(editor, targetNode.id as TLShapeId)
+      if (!sourceBounds || !targetBounds) return []
       const sourceIsLeft = sourceBounds.x + sourceBounds.w / 2 < targetBounds.x + targetBounds.w / 2
-      return {
-        id: `${meta.sourceShapeId}-${shape.id}`,
+      const state = !sourceNode
+        ? "missing"
+        : targetNode.dataState === "stale" || sourceNode.revision !== edge.sourceRevision
+          ? "stale"
+          : "fresh"
+      return [{
+        id: edge.id,
         source: connectorAnchor(sourceBounds, sourceIsLeft ? "right" : "left"),
         target: connectorAnchor(targetBounds, sourceIsLeft ? "left" : "right"),
-      }
+        dataType: edge.dataType,
+        state,
+        selected: selectedNodeIds.has(edge.sourceNodeId) || selectedNodeIds.has(targetNode.id),
+        sourceShapeId: edge.sourceNodeId as TLShapeId,
+        targetShapeId: targetNode.id as TLShapeId,
+      }]
     })
-    .filter((link): link is CanvasNodeLink => Boolean(link))
+  )
+}
+
+function getCanvasDataNodeOverlays(editor: Editor): CanvasDataNodeOverlay[] {
+  const selectedNodeIds = new Set<string>(
+    editor.getSelectedShapeIds().flatMap((shapeId) => {
+      const nodeId = getCanvasDataNodeId(editor, shapeId)
+      return nodeId ? [nodeId] : []
+    })
+  )
+  return buildEffectiveCanvasDataGraph(editor).flatMap((node) => {
+    const bounds = getViewportShapeBounds(editor, node.id as TLShapeId)
+    if (!bounds) return []
+    const shape = editor.getShape(node.id as TLShapeId)
+    const size = shape?.type === "frame"
+      ? { width: shape.props.w, height: shape.props.h }
+      : undefined
+    return [{
+      id: node.id as TLShapeId,
+      kind: node.kind,
+      bounds,
+      inputEdges: node.inputEdges,
+      dataState: node.dataState,
+      selected: selectedNodeIds.has(node.id),
+      hasOutput: Boolean(node.hasOutput),
+      size,
+      zoom: editor.getZoomLevel(),
+    }]
+  })
+}
+
+function getCanvasDataInputSummaries(
+  editor: Editor,
+  targetShapeId: TLShapeId
+): CanvasDataInputSummary[] {
+  const targetNodeId = getCanvasDataNodeId(editor, targetShapeId)
+  if (!targetNodeId) return []
+  const nodes = buildEffectiveCanvasDataGraph(editor)
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+  const target = nodeById.get(targetNodeId)
+  if (!target) return []
+  return target.inputEdges.map((edge, index) => {
+    const source = nodeById.get(edge.sourceNodeId)
+    const sourceShape = editor.getShape(edge.sourceNodeId as TLShapeId)
+    const sourceName = sourceShape?.type === "frame" ? String(sourceShape.props.name || "") : ""
+    return {
+      edgeId: edge.id,
+      sourceNodeId: edge.sourceNodeId as TLShapeId,
+      label: sourceName || `${edge.dataType === "image" ? "图片" : edge.dataType === "video" ? "视频" : "节点"} ${index + 1}`,
+      dataType: edge.dataType,
+      status: !source
+        ? "missing"
+        : target.dataState === "stale" || source.revision !== edge.sourceRevision
+          ? "stale"
+          : "current",
+    }
+  })
 }
 
 function getVersionNodeLinks(editor: Editor): CanvasNodeLink[] {
+  const selectedShapeIds = new Set(editor.getSelectedShapeIds())
   return editor
     .getCurrentPageShapes()
-    .map((shape) => {
+    .flatMap((shape): CanvasNodeLink[] => {
       const meta = shapeMeta(shape)
-      if (meta.kind !== "generated-image" && meta.asuiNode !== "generated-image") return null
-      if (typeof meta.sourceShapeId !== "string") return null
+      if (meta.kind !== "generated-image" && meta.asuiNode !== "generated-image") return []
+      if (typeof meta.sourceShapeId !== "string") return []
 
       const sourceBounds = getViewportShapeBounds(editor, meta.sourceShapeId as TLShapeId)
       const targetBounds = getViewportShapeBounds(editor, shape.id as TLShapeId)
-      if (!sourceBounds || !targetBounds) return null
+      if (!sourceBounds || !targetBounds) return []
 
       const sourceIsLeft = sourceBounds.x + sourceBounds.w / 2 < targetBounds.x + targetBounds.w / 2
-      return {
+      return [{
         id: `version-${meta.sourceShapeId}-${shape.id}`,
         source: connectorAnchor(sourceBounds, sourceIsLeft ? "right" : "left"),
         target: connectorAnchor(targetBounds, sourceIsLeft ? "left" : "right"),
-      }
+        selected: selectedShapeIds.has(meta.sourceShapeId as TLShapeId) || selectedShapeIds.has(shape.id),
+      }]
     })
-    .filter((link): link is CanvasNodeLink => Boolean(link))
 }
 
 function migrateVersionLinkArrows(editor: Editor) {
@@ -1022,7 +1929,7 @@ function getRelatedAnnotationIdsForReference(editor: Editor, imageId: TLShapeId,
   if (!expandedSearchArea) return Array.from(ids)
 
   for (const shape of editor.getCurrentPageShapes()) {
-    if (!ANNOTATION_TYPES.has(shape.type)) continue
+    if (!isCanvasAnnotationShape(shape)) continue
     const target = getGeneratedImageTargetForAnnotation(editor, shape.id as TLShapeId)
     if (!target || target.imageId !== imageId) continue
     const bounds = editor.getShapePageBounds(shape.id)
@@ -1326,7 +2233,7 @@ function resolveAnnotationForGeneration(editor: Editor, annotationId: TLShapeId)
 function getImageAnnotationsForGeneration(editor: Editor, imageId: TLShapeId) {
   return editor
     .getCurrentPageShapes()
-    .filter((shape) => ANNOTATION_TYPES.has(shape.type))
+    .filter((shape) => isCanvasAnnotationShape(shape))
     .map((shape) => resolveAnnotationForGeneration(editor, shape.id as TLShapeId))
     .filter((annotation): annotation is ResolvedAnnotation => {
       return annotation !== null && annotation.imageId === imageId && annotation.text.trim().length > 0
@@ -1337,7 +2244,7 @@ function getPromptFromSelectedAnnotationShapes(editor: Editor, shapeIds: string[
   return shapeIds
     .map((id) => {
       const shape = editor.getShape(id as TLShapeId)
-      if (!shape || !ANNOTATION_TYPES.has(shape.type)) return ""
+      if (!shape || !isCanvasAnnotationShape(shape)) return ""
       return getAnnotationText(editor, shape.id as TLShapeId)
     })
     .filter(Boolean)
@@ -1860,6 +2767,8 @@ async function generateImageVersion({
   requestSize,
   sourceImageSrc,
   referenceImageSrcs,
+  modelId,
+  quality,
 }: {
   prompt: string
   feedback?: string
@@ -1869,10 +2778,12 @@ async function generateImageVersion({
   requestSize?: CanvasSize
   sourceImageSrc?: string
   referenceImageSrcs?: string[]
+  modelId?: string
+  quality?: ImageQuality
 }) {
   const apiConfig = readApiConfigFromSession()
 
-  if (!apiConfig.baseUrl.trim() || !apiConfig.apiKey.trim()) {
+  if (!apiConfig.baseUrl.trim() || !apiConfig.imageConfigured) {
     const localFeedback = feedbackItems?.length
       ? feedbackItems.map((item, index) => `${index + 1}. ${item.label}: ${item.text}`).join("\n")
       : feedback
@@ -1885,7 +2796,7 @@ async function generateImageVersion({
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      ...apiConfig,
+      model: modelId?.trim() || apiConfig.model,
       prompt,
       feedback,
       feedbackItems,
@@ -1894,6 +2805,7 @@ async function generateImageVersion({
       referenceImageSrcs,
       width: requestSize?.width ?? bounds.w,
       height: requestSize?.height ?? bounds.h,
+      quality,
     }),
   })
 
@@ -1930,12 +2842,14 @@ async function generateVideoResult({
   referenceAssets,
   durationSeconds,
   resolution,
+  modelId,
 }: {
   prompt: string
   sourceImageSrc?: string
   referenceAssets: ReferenceImage[]
   durationSeconds: number
   resolution: VideoResolution
+  modelId: string
 }) {
   const apiConfig = readApiConfigFromSession()
   const createResponse = await fetch("/api/videos/generate", {
@@ -1944,7 +2858,7 @@ async function generateVideoResult({
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      ...apiConfig,
+      videoModel: modelId.trim() || apiConfig.videoModel,
       action: "create",
       prompt,
       sourceImageSrc,
@@ -1966,7 +2880,12 @@ async function generateVideoResult({
 
   return {
     taskId: createPayload.task.taskId,
-    poll: () => pollVideoTaskResult({ taskId: createPayload.task!.taskId, durationSeconds, resolution }),
+    poll: () => pollVideoTaskResult({
+      taskId: createPayload.task!.taskId,
+      durationSeconds,
+      resolution,
+      modelId,
+    }),
   }
 }
 
@@ -1974,10 +2893,12 @@ async function pollVideoTaskResult({
   taskId,
   durationSeconds,
   resolution,
+  modelId,
 }: {
   taskId: string
   durationSeconds: number
   resolution: VideoResolution
+  modelId: string
 }) {
   const apiConfig = readApiConfigFromSession()
   let response: Response
@@ -1988,7 +2909,7 @@ async function pollVideoTaskResult({
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        ...apiConfig,
+        videoModel: modelId.trim() || apiConfig.videoModel,
         action: "poll",
         taskId,
         durationSeconds,
@@ -2218,7 +3139,7 @@ function getContextReferenceIds(meta: Record<string, unknown>) {
 }
 
 function getContextNodeKind(shape: TLShape): CanvasContextInputNode["kind"] {
-  if (ANNOTATION_TYPES.has(shape.type)) return "annotation"
+  if (isCanvasAnnotationShape(shape)) return "annotation"
   if (isImageHolderShape(shape)) return "holder"
   if (isVideoNodeShape(shape) || shape.type === "video") return "video"
   if (shape.type === "image") return "image"
@@ -2288,7 +3209,7 @@ function getAgentContextNodeId(editor: Editor, selection: CanvasSelection) {
   const selectedShape = editor.getShape(selection.shapeId as TLShapeId)
   if (!selectedShape) return undefined
 
-  if (ANNOTATION_TYPES.has(selectedShape.type)) {
+  if (isCanvasAnnotationShape(selectedShape)) {
     return getGeneratedImageTargetForAnnotation(
       editor,
       selectedShape.id as TLShapeId
@@ -2344,7 +3265,7 @@ export function exportAgentCanvasContextSnapshot(
 
       const bounds = toBounds(pageBounds)
       const meta = shapeMeta(shape)
-      const isAnnotation = ANNOTATION_TYPES.has(shape.type)
+      const isAnnotation = isCanvasAnnotationShape(shape)
       const annotationTarget = isAnnotation
         ? getGeneratedImageTargetForAnnotation(editor, shape.id as TLShapeId)
         : null
@@ -2389,38 +3310,160 @@ export function exportAgentCanvasContextSnapshot(
 
 async function getVideoNodeReferenceImages(editor: Editor, videoShapeId: TLShapeId): Promise<ReferenceImage[]> {
   const videoShape = editor.getShape(videoShapeId)
-  const sourceShapeId = shapeMeta(videoShape).sourceShapeId
-  if (typeof sourceShapeId !== "string") return []
+  if (!videoShape) return []
+  const meta = shapeMeta(videoShape)
+  const dataInputs = parseCanvasDataInputs(meta).filter(
+    (edge) => edge.targetPortId === "references"
+  )
+  const legacySourceShapeId = getStringMetaValue(meta, "sourceShapeId")
+  const sourceNodeIds = Array.from(
+    new Set(
+      dataInputs.length > 0
+        ? dataInputs.map((edge) => edge.sourceNodeId)
+        : legacySourceShapeId
+          ? [legacySourceShapeId]
+          : []
+    )
+  )
 
-  const sourceShape = editor.getShape(sourceShapeId as TLShapeId)
-  const sourceMeta = shapeMeta(sourceShape)
-  const imageShapeId =
-    sourceShape?.type === "image"
-      ? (sourceShape.id as TLShapeId)
-      : typeof sourceMeta.latestImageShapeId === "string"
-        ? (sourceMeta.latestImageShapeId as TLShapeId)
-        : null
-  if (!imageShapeId) return []
+  const references = await Promise.all(
+    sourceNodeIds.map(async (sourceNodeId, index): Promise<ReferenceImage | null> => {
+      const canonicalId = getCanvasDataNodeId(editor, sourceNodeId)
+      const sourceShape = canonicalId ? editor.getShape(canonicalId) : null
+      if (!sourceShape) return null
+      const sourceMeta = shapeMeta(sourceShape)
+      const kind = getCanvasDataNodeKind(sourceShape)
 
-  const src = getImageShapeSource(editor, imageShapeId)
-  if (!src) return []
-  const imageShape = editor.getShape(imageShapeId)
-  const assetId = imageShape?.type === "image" ? imageShape.props.assetId : null
-  const resolvedSrc = src.startsWith("asset:")
-    ? (await editor.resolveAssetUrl(assetId, { shouldResolveToOriginal: true })) ?? src
-    : src
+      if (kind === "image") {
+        const imageShapeId =
+          sourceShape.type === "image"
+            ? (sourceShape.id as TLShapeId)
+            : getLatestImageShapeIdFromHolder(editor, sourceShape.id as TLShapeId)
+        if (!imageShapeId) return null
+        const imageShape = editor.getShape(imageShapeId)
+        const src = getImageShapeSource(editor, imageShapeId)
+        if (!src || imageShape?.type !== "image") return null
+        const resolvedSrc = src.startsWith("asset:")
+          ? (await editor.resolveAssetUrl(imageShape.props.assetId, {
+              shouldResolveToOriginal: true,
+            })) ?? src
+          : src
+        return {
+          id: `data-reference-${imageShapeId}`,
+          name: `上游图片 ${index + 1}`,
+          src: resolvedSrc,
+          mediaType: "image",
+        }
+      }
 
-  return [
-    {
-      id: `video-reference-${imageShapeId}`,
-      name: "上游图片",
-      src: resolvedSrc,
-      mediaType: "image",
-    },
-  ]
+      if (kind === "video") {
+        const videoSourceShapeId =
+          sourceShape.type === "video"
+            ? (sourceShape.id as TLShapeId)
+            : (getStringMetaValue(sourceMeta, "latestVideoShapeId") as TLShapeId | undefined)
+        const src =
+          (videoSourceShapeId ? getVideoShapeSource(editor, videoSourceShapeId) : null) ??
+          getStringMetaValue(sourceMeta, "videoSrc")
+        if (!src) return null
+        return {
+          id: `data-reference-${videoSourceShapeId ?? sourceShape.id}`,
+          name: `上游视频 ${index + 1}`,
+          src,
+          mediaType: "video",
+        }
+      }
+
+      return null
+    })
+  )
+  return references.filter((reference): reference is ReferenceImage => Boolean(reference))
+}
+
+async function getImageNodeReferenceImages(
+  editor: Editor,
+  imageNodeShapeId: TLShapeId
+): Promise<ReferenceImage[]> {
+  const imageNodeShape = editor.getShape(imageNodeShapeId)
+  if (!imageNodeShape) return []
+  const imageSourceIds = parseCanvasDataInputs(shapeMeta(imageNodeShape))
+    .filter((edge) => edge.targetPortId === "references" && edge.dataType === "image")
+    .map((edge) => edge.sourceNodeId)
+
+  const references = await Promise.all(
+    Array.from(new Set(imageSourceIds)).map(async (sourceNodeId, index): Promise<ReferenceImage | null> => {
+      const canonicalId = getCanvasDataNodeId(editor, sourceNodeId)
+      const sourceShape = canonicalId ? editor.getShape(canonicalId) : null
+      if (!sourceShape || getCanvasDataNodeKind(sourceShape) !== "image") return null
+      const imageShapeId =
+        sourceShape.type === "image"
+          ? (sourceShape.id as TLShapeId)
+          : getLatestImageShapeIdFromHolder(editor, sourceShape.id as TLShapeId)
+      if (!imageShapeId) return null
+      const imageShape = editor.getShape(imageShapeId)
+      const src = getImageShapeSource(editor, imageShapeId)
+      if (!src || imageShape?.type !== "image") return null
+      const resolvedSrc = src.startsWith("asset:")
+        ? (await editor.resolveAssetUrl(imageShape.props.assetId, {
+            shouldResolveToOriginal: true,
+          })) ?? src
+        : src
+      return {
+        id: `data-reference-${imageShapeId}`,
+        name: `上游图片 ${index + 1}`,
+        src: resolvedSrc,
+        mediaType: "image" as const,
+      }
+    })
+  )
+  return references.flatMap((reference) => (reference ? [reference] : []))
+}
+
+function getCanvasDataTextInputs(
+  editor: Editor,
+  targetShapeId: TLShapeId
+): CanvasTextTransferInput[] {
+  const targetNodeId = getCanvasDataNodeId(editor, targetShapeId)
+  const targetShape = targetNodeId ? editor.getShape(targetNodeId) : null
+  if (!targetShape) return []
+  const targetMeta = shapeMeta(targetShape)
+  const storyboardShotId = getStringMetaValue(targetMeta, "storyboardShotId")
+  return parseCanvasDataInputs(shapeMeta(targetShape)).flatMap<CanvasTextTransferInput>((edge) => {
+    if (edge.dataType !== "text") return []
+    const sourceNodeId = getCanvasDataNodeId(editor, edge.sourceNodeId)
+    const sourceShape = sourceNodeId ? editor.getShape(sourceNodeId) : null
+    if (!sourceShape) {
+      return [{ sourceNodeId: edge.sourceNodeId, state: "missing" }] satisfies CanvasTextTransferInput[]
+    }
+    const sourceMeta = shapeMeta(sourceShape)
+    const sourceKind = getCanvasDataNodeKind(sourceShape)
+    const state = getCanvasDataNodeRevision(sourceShape, sourceKind) === edge.sourceRevision
+      ? "fresh"
+      : "stale"
+    if (storyboardShotId && isScriptNodeShape(sourceShape)) {
+      const shot = parseStoryboardShots(sourceMeta.storyboardShots).find(
+        (candidate) => candidate.id === storyboardShotId
+      )
+      if (shot) {
+        return [{
+          sourceNodeId: sourceShape.id,
+          state,
+          value: buildStoryboardShotPrompt(shot),
+        }] satisfies CanvasTextTransferInput[]
+      }
+    }
+    const content =
+      getStringMetaValue(sourceMeta, "content") ??
+      getStringMetaValue(sourceMeta, "agentPromptContent")
+    return [{
+      sourceNodeId: sourceShape.id,
+      state,
+      ...(content ? { value: content } : {}),
+    }] satisfies CanvasTextTransferInput[]
+  })
 }
 
 export function AiCanvas() {
+  useEffect(() => installBrowserZoomGuard(), [])
   const editorRef = useRef<Editor | null>(null)
   const unlistenRef = useRef<(() => void) | null>(null)
   const viewportSyncFrameRef = useRef<number | null>(null)
@@ -2440,6 +3483,7 @@ export function AiCanvas() {
   >(undefined)
   const lastSelectionKeyRef = useRef("")
   const directCanvasNodePointerRef = useRef<TLShapeId | null>(null)
+  const canvasDataRevisionRef = useRef(new Map<string, string>())
   const slicingSessionRef = useRef<CanvasSlicingSession | null>(null)
   const [selection, setSelection] = useState<CanvasSelection | null>(null)
   const [annotationAction, setAnnotationAction] = useState<{
@@ -2462,11 +3506,30 @@ export function AiCanvas() {
     presetId: CanvasSizePresetId
   } | null>(null)
   const [generationPanelPosition, setGenerationPanelPosition] = useState<FloatingPanelPosition | null>(null)
-  const [holderViewportBounds, setHolderViewportBounds] = useState<Bounds | null>(null)
   const [nodeConnectorMenu, setNodeConnectorMenu] = useState<NodeConnectorMenu | null>(null)
+  const nodeConnectorMenuRef = useRef<HTMLDivElement | null>(null)
+  const nodeConnectorReturnFocusRef = useRef<HTMLElement | null>(null)
   const [nodeConnectorDrag, setNodeConnectorDrag] = useState<NodeConnectorDrag | null>(null)
-  const [videoNodeLinks, setVideoNodeLinks] = useState<CanvasNodeLink[]>([])
+  const nodeConnectorDragRef = useRef<NodeConnectorDrag | null>(null)
+  const nodeConnectorMoveRef = useRef<(clientX: number, clientY: number) => void>(() => undefined)
+  const nodeConnectorEndRef = useRef<(clientX: number, clientY: number) => void>(() => undefined)
+  const nodeConnectorPointerCleanupRef = useRef<(() => void) | null>(null)
+  const [dataNodeLinks, setDataNodeLinks] = useState<CanvasNodeLink[]>([])
   const [versionNodeLinks, setVersionNodeLinks] = useState<CanvasNodeLink[]>([])
+  const [selectedDataNodeHasUsableText, setSelectedDataNodeHasUsableText] = useState(false)
+  const [selectedDataNodeState, setSelectedDataNodeState] = useState<CanvasDataState>("fresh")
+  const [canvasDataNodes, setCanvasDataNodes] = useState<CanvasDataNodeOverlay[]>([])
+  const [nodeInputMenu, setNodeInputMenu] = useState<{
+    x: number
+    y: number
+    targetShapeId: TLShapeId
+    inputs: CanvasDataInputSummary[]
+  } | null>(null)
+  const [nativeTextConversionAction, setNativeTextConversionAction] = useState<{
+    shapeId: TLShapeId
+    x: number
+    y: number
+  } | null>(null)
   const [holderSize, setHolderSize] = useState<CanvasSize>(DEFAULT_HOLDER_SIZE)
   const [floatingSize, setFloatingSize] = useState<CanvasSize>(DEFAULT_HOLDER_SIZE)
   const [selectedShapeIds, setSelectedShapeIds] = useState<string[]>([])
@@ -2493,9 +3556,15 @@ export function AiCanvas() {
   const [codexTaskId, setCodexTaskId] = useState("")
   const [prompt, setPrompt] = useState("")
   const [videoPrompt, setVideoPrompt] = useState("")
+  const [imageModel, setImageModel] = useState(() => readApiConfigFromSession().model)
+  const [imageGenerationSettings, setImageGenerationSettings] = useState<ImageGenerationSettings>(DEFAULT_IMAGE_GENERATION_SETTINGS)
+  const [videoModel, setVideoModel] = useState(() => readApiConfigFromSession().videoModel)
+  const [runtimeApiConfig, setRuntimeApiConfig] = useState(() => readApiConfigFromSession())
+  const [modelCatalog, setModelCatalog] = useState(() => readModelCatalogFromSession())
   const [videoDurationSeconds, setVideoDurationSeconds] = useState(4)
   const [videoResolution, setVideoResolution] = useState<VideoResolution>("720p")
   const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>([])
+  const [imageNodeReferenceImages, setImageNodeReferenceImages] = useState<ReferenceImage[]>([])
   const [videoReferenceImages, setVideoReferenceImages] = useState<ReferenceImage[]>([])
   const [videoUploadedReferences, setVideoUploadedReferences] = useState<ReferenceImage[]>([])
   const [status, setStatus] = useState<GenerationStatus>("idle")
@@ -2656,6 +3725,23 @@ export function AiCanvas() {
   }, [toastMessage])
 
   useEffect(() => {
+    const handleStoryboardExpanded = (event: Event) => {
+      const detail = (event as CustomEvent<{ total?: number; created?: number }>).detail
+      const total = detail?.total ?? 0
+      const created = detail?.created ?? 0
+      setToastMessage(
+        created > 0
+          ? `已展开 ${created} 个新图片节点，共同步 ${total} 个分镜`
+          : `已同步 ${total} 个分镜图片节点`
+      )
+      const editor = editorRef.current
+      if (editor) setDataNodeLinks(getCanvasDataNodeLinks(editor))
+    }
+    window.addEventListener(STORYBOARD_EXPANDED_EVENT, handleStoryboardExpanded)
+    return () => window.removeEventListener(STORYBOARD_EXPANDED_EVENT, handleStoryboardExpanded)
+  }, [])
+
+  useEffect(() => {
     const closeSizeBar = (event: PointerEvent) => {
       const target = event.target
       if (target instanceof Element && target.closest("[data-canvas-size-bar]")) return
@@ -2675,24 +3761,79 @@ export function AiCanvas() {
   }, [])
 
   useEffect(() => {
+    if (!nodeInputMenu) return
+    const closeNodeInputMenu = (event: PointerEvent) => {
+      const target = event.target
+      if (
+        target instanceof Element &&
+        (target.closest(".canvas-data-input-menu") || target.closest(".canvas-data-port--input"))
+      ) {
+        return
+      }
+      setNodeInputMenu(null)
+    }
+    document.addEventListener("pointerdown", closeNodeInputMenu, { capture: true })
+    return () => document.removeEventListener("pointerdown", closeNodeInputMenu, { capture: true })
+  }, [nodeInputMenu])
+
+  useEffect(() => {
     window.localStorage.removeItem(IMAGE_VERSION_STORAGE_KEY)
+  }, [])
+
+  useEffect(() => {
+    const syncModelConfiguration = () => {
+      setRuntimeApiConfig(readApiConfigFromSession())
+      setModelCatalog(readModelCatalogFromSession())
+    }
+    syncModelConfiguration()
+    window.addEventListener(API_CONFIG_CHANGED_EVENT, syncModelConfiguration)
+    window.addEventListener(MODEL_CATALOG_CHANGED_EVENT, syncModelConfiguration)
+    return () => {
+      window.removeEventListener(API_CONFIG_CHANGED_EVENT, syncModelConfiguration)
+      window.removeEventListener(MODEL_CATALOG_CHANGED_EVENT, syncModelConfiguration)
+    }
   }, [])
 
   const syncSelection = useCallback((editor: Editor) => {
     const nextSelection = getSelection(editor)
     const nextSelectedShapeIds = editor.getSelectedShapeIds()
 
-    setVideoNodeLinks(getVideoNodeLinks(editor))
+    setDataNodeLinks(getCanvasDataNodeLinks(editor))
+    setCanvasDataNodes(getCanvasDataNodeOverlays(editor))
     setVersionNodeLinks(getVersionNodeLinks(editor))
     setSelectedShapeIds(nextSelectedShapeIds)
     setAgentSelectionContextKey(getAgentSelectionContextKey(editor))
     setSelectedAnnotationIds(
       nextSelectedShapeIds.filter((id) => {
         const shape = editor.getShape(id)
-        return Boolean(shape && ANNOTATION_TYPES.has(shape.type))
+        return isCanvasAnnotationShape(shape)
       })
     )
     setSelection(nextSelection)
+    const nextSelectedDataNodeId = getCanvasDataNodeIdForShape(
+      editor,
+      editor.getOnlySelectedShape()
+    )
+    setSelectedDataNodeHasUsableText(Boolean(
+      nextSelectedDataNodeId && hasUsableCanvasTextPrompt(
+        getCanvasDataTextInputs(editor, nextSelectedDataNodeId).flatMap((input) =>
+          input.value ? [input.value] : []
+        )
+      )
+    ))
+    setSelectedDataNodeState(
+      nextSelectedDataNodeId
+        ? getEffectiveCanvasDataNodeState(editor, nextSelectedDataNodeId)
+        : "fresh"
+    )
+    setNodeInputMenu((current) =>
+      current && current.targetShapeId === nextSelectedDataNodeId
+        ? {
+            ...current,
+            inputs: getCanvasDataInputSummaries(editor, current.targetShapeId),
+          }
+        : null
+    )
     setSelectedHolderHasImage(
       nextSelection?.kind === "holder" &&
         Boolean(getLatestImageShapeIdFromHolder(editor, nextSelection.shapeId as TLShapeId))
@@ -2705,44 +3846,69 @@ export function AiCanvas() {
     )
 
     if (nextSelection?.kind === "holder") {
+      setVideoReferenceImages([])
+      const selectedImageNodeId = nextSelection.shapeId
       const bounds = editor.getShapePageBounds(nextSelection.shapeId as TLShapeId)
       if (bounds) {
         const normalizedSize = normalizeCanvasSize({ width: bounds.w, height: bounds.h })
         const shape = editor.getShape(nextSelection.shapeId as TLShapeId)
         const meta = shapeMeta(shape)
-        const anchor = editor.pageToViewport({ x: bounds.x, y: bounds.y })
+        setPrompt(getStringMetaValue(meta, "prompt") ?? "")
+        setImageModel(resolveNodeModelId(meta, readApiConfigFromSession().model))
+        setImageGenerationSettings(normalizeImageGenerationSettings(meta.imageGenerationSettings))
         const viewportBounds = getViewportShapeBounds(editor, nextSelection.shapeId as TLShapeId)
         setHolderSize(normalizedSize)
         setFloatingSize(normalizedSize)
-        setSizeBar({
-          x: Math.max(16, anchor.x),
-          y: Math.max(16, anchor.y - 64),
-          presetId: isCanvasSizePresetId(meta.sizePreset) ? meta.sizePreset : "custom",
-        })
+        if (viewportBounds) {
+          setSizeBar({
+            ...getCanvasSizeBarPosition(viewportBounds, getCanvasAppViewportSize()),
+            presetId: isCanvasSizePresetId(meta.sizePreset) ? meta.sizePreset : "custom",
+          })
+        }
         setGenerationPanelPosition(viewportBounds ? getFloatingPanelPosition(viewportBounds) : null)
-        setHolderViewportBounds(viewportBounds)
+        if (viewportBounds) {
+          window.requestAnimationFrame(() =>
+            revealDockedGenerationPanel(editor, nextSelection.shapeId as TLShapeId, viewportBounds)
+          )
+        }
       }
+      void getImageNodeReferenceImages(editor, selectedImageNodeId as TLShapeId).then((images) => {
+        const currentSelection = getSelection(editor)
+        if (
+          currentSelection?.kind === "holder" &&
+          currentSelection.shapeId === selectedImageNodeId
+        ) {
+          setImageNodeReferenceImages(images)
+        }
+      })
     } else if (nextSelection?.kind === "image") {
+      setImageNodeReferenceImages([])
       setGenerationPanelPosition(null)
       setSizeBar(null)
-      setHolderViewportBounds(getViewportShapeBounds(editor, nextSelection.shapeId as TLShapeId))
     } else if (nextSelection?.kind === "video") {
+      setImageNodeReferenceImages([])
       const bounds = editor.getShapePageBounds(nextSelection.shapeId as TLShapeId)
       const viewportBounds = getViewportShapeBounds(editor, nextSelection.shapeId as TLShapeId)
       if (bounds) {
         const normalizedSize = normalizeCanvasSize({ width: bounds.w, height: bounds.h })
         const shape = editor.getShape(nextSelection.shapeId as TLShapeId)
         const meta = shapeMeta(shape)
-        const anchor = editor.pageToViewport({ x: bounds.x, y: bounds.y })
+        setVideoPrompt(getStringMetaValue(meta, "prompt") ?? "")
+        setVideoModel(resolveNodeModelId(meta, readApiConfigFromSession().videoModel))
         setFloatingSize(normalizedSize)
-        setSizeBar({
-          x: Math.max(16, anchor.x),
-          y: Math.max(16, anchor.y - 64),
-          presetId: isCanvasSizePresetId(meta.sizePreset) ? meta.sizePreset : "custom",
-        })
+        if (viewportBounds) {
+          setSizeBar({
+            ...getCanvasSizeBarPosition(viewportBounds, getCanvasAppViewportSize()),
+            presetId: isCanvasSizePresetId(meta.sizePreset) ? meta.sizePreset : "custom",
+          })
+        }
       }
       setGenerationPanelPosition(viewportBounds ? getFloatingPanelPosition(viewportBounds) : null)
-      setHolderViewportBounds(null)
+      if (viewportBounds) {
+        window.requestAnimationFrame(() =>
+          revealDockedGenerationPanel(editor, nextSelection.shapeId as TLShapeId, viewportBounds)
+        )
+      }
       const selectedVideoShapeId = nextSelection.shapeId
       setVideoReferenceImages([])
       void getVideoNodeReferenceImages(editor, selectedVideoShapeId as TLShapeId).then((images) => {
@@ -2752,8 +3918,8 @@ export function AiCanvas() {
         }
       })
     } else {
+      setImageNodeReferenceImages([])
       setGenerationPanelPosition(null)
-      setHolderViewportBounds(null)
       setNodeConnectorMenu(null)
       setVideoReferenceImages([])
     }
@@ -2761,9 +3927,28 @@ export function AiCanvas() {
     const selectedShape = editor.getOnlySelectedShape()
     const selectedMeta = shapeMeta(selectedShape)
 
+    if (selectedShape?.type === "text") {
+      const bounds = editor.getShapePageBounds(selectedShape.id)
+      if (bounds) {
+        const anchor = editor.pageToViewport({
+          x: bounds.x + bounds.w,
+          y: bounds.y,
+        })
+        setNativeTextConversionAction({
+          shapeId: selectedShape.id as TLShapeId,
+          x: anchor.x + 10,
+          y: Math.max(16, anchor.y - 4),
+        })
+      } else {
+        setNativeTextConversionAction(null)
+      }
+    } else {
+      setNativeTextConversionAction(null)
+    }
+
     if (
       selectedShape &&
-      ANNOTATION_TYPES.has(selectedShape.type) &&
+      isCanvasAnnotationShape(selectedShape) &&
       selectedMeta.kind !== "image-holder" &&
       selectedMeta.kind !== "version-link"
     ) {
@@ -2833,11 +4018,13 @@ export function AiCanvas() {
   }, [])
 
   const syncViewportUi = useCallback((editor: Editor) => {
+    document.querySelector<HTMLElement>(".canvas-app-shell")?.style.setProperty(
+      "--canvas-composer-scale",
+      String(generationPanelScaleForZoom(editor.getZoomLevel()))
+    )
     const nextSelection = getSelection(editor)
-
     if (nextSelection?.kind === "holder" || nextSelection?.kind === "video") {
       const shapeId = nextSelection.shapeId as TLShapeId
-      const bounds = editor.getShapePageBounds(shapeId)
       const viewportBounds = getViewportShapeBounds(editor, shapeId)
       const nextPanelPosition = viewportBounds ? getFloatingPanelPosition(viewportBounds) : null
 
@@ -2845,13 +4032,14 @@ export function AiCanvas() {
         positionsMatch(current, nextPanelPosition) ? current : nextPanelPosition
       )
 
-      if (bounds) {
-        const anchor = editor.pageToViewport({ x: bounds.x, y: bounds.y })
+      if (viewportBounds) {
         setSizeBar((current) => {
           if (!current) return current
 
-          const nextX = Math.max(16, anchor.x)
-          const nextY = Math.max(16, anchor.y - 64)
+          const { x: nextX, y: nextY } = getCanvasSizeBarPosition(
+            viewportBounds,
+            getCanvasAppViewportSize()
+          )
           if (Math.abs(current.x - nextX) < 0.25 && Math.abs(current.y - nextY) < 0.25) {
             return current
           }
@@ -2864,25 +4052,14 @@ export function AiCanvas() {
         })
       }
 
-      if (nextSelection.kind === "holder") {
-        setHolderViewportBounds((current) =>
-          boundsMatch(current, viewportBounds) ? current : viewportBounds
-        )
-      } else {
-        setHolderViewportBounds((current) => (current === null ? current : null))
-      }
     } else if (nextSelection?.kind === "image") {
-      const viewportBounds = getViewportShapeBounds(editor, nextSelection.shapeId as TLShapeId)
       setGenerationPanelPosition((current) => (current === null ? current : null))
-      setHolderViewportBounds((current) =>
-        boundsMatch(current, viewportBounds) ? current : viewportBounds
-      )
     } else {
       setGenerationPanelPosition((current) => (current === null ? current : null))
-      setHolderViewportBounds((current) => (current === null ? current : null))
     }
 
-    setVideoNodeLinks(getVideoNodeLinks(editor))
+    setDataNodeLinks(getCanvasDataNodeLinks(editor))
+    setCanvasDataNodes(getCanvasDataNodeOverlays(editor))
     setVersionNodeLinks(getVersionNodeLinks(editor))
     setGenerationOverlay((current) => {
       if (!current) return current
@@ -2909,6 +4086,25 @@ export function AiCanvas() {
     },
     [syncViewportUi]
   )
+
+  useEffect(() => {
+    const syncAfterWindowResize = () => {
+      const editor = editorRef.current
+      if (editor) scheduleViewportSync(editor)
+    }
+
+    window.addEventListener("resize", syncAfterWindowResize)
+    const shell = document.querySelector<HTMLElement>(".canvas-app-shell")
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(syncAfterWindowResize)
+    if (shell) observer?.observe(shell)
+
+    return () => {
+      window.removeEventListener("resize", syncAfterWindowResize)
+      observer?.disconnect()
+    }
+  }, [scheduleViewportSync])
 
   const showGenerationOverlay = useCallback((
     shapeId: TLShapeId,
@@ -3176,6 +4372,8 @@ export function AiCanvas() {
                 status: "completed",
                 agentTaskId: batch.taskId,
                 agentArtifactId: command.artifact.id,
+                prompt: command.prompt,
+                resolvedPrompt: command.prompt,
               },
             })
             const videoShapeId = createVideoShape(editor, {
@@ -3353,10 +4551,7 @@ export function AiCanvas() {
           editor.select(...focusIds)
           const resultBounds = editor.getSelectionPageBounds()
           if (resultBounds) {
-            editor.zoomToBounds(resultBounds, {
-              inset: 64,
-              animation: { duration: 240 },
-            })
+            focusCanvasBounds(editor, toBounds(resultBounds), 240)
           } else {
             editor.zoomToSelection({ animation: { duration: 240 } })
           }
@@ -3381,7 +4576,7 @@ export function AiCanvas() {
           ]
         })
       }
-      setVideoNodeLinks(getVideoNodeLinks(editor))
+      setDataNodeLinks(getCanvasDataNodeLinks(editor))
       setVersionNodeLinks(getVersionNodeLinks(editor))
 
       const commandStatus =
@@ -3532,6 +4727,7 @@ export function AiCanvas() {
       canvasActivatedRef.current = true
       editor.updateInstanceState({ isReadonly: false })
       migrateVersionLinkArrows(editor)
+      migrateLegacyCanvasDataInputs(editor)
       syncAllGeneratedMediaToCanvasFrames(editor)
       migrateLooseImportedImages(editor)
       migrateSliceResultDisplaySizes(editor)
@@ -3602,6 +4798,12 @@ export function AiCanvas() {
       if (staleVideoLinks.length > 0) {
         editor.deleteShapes(staleVideoLinks)
       }
+      const persistedDataNodes = buildCanvasDataGraph(editor)
+      const effectiveDataNodes = reconcileCanvasDataGraphState(persistedDataNodes)
+      persistCanvasDataGraphNodes(editor, persistedDataNodes, effectiveDataNodes)
+      canvasDataRevisionRef.current = new Map(
+        effectiveDataNodes.map((node) => [node.id, node.revision])
+      )
       syncSelection(editor)
       syncViewportUi(editor)
       scheduleWorkspaceSave(editor)
@@ -3610,6 +4812,7 @@ export function AiCanvas() {
       unlistenRef.current?.()
 
       const stopDocumentListener = editor.store.listen(() => {
+        syncCanvasDataGraphRevisions(editor, canvasDataRevisionRef.current)
         syncSelection(editor)
         scheduleViewportSync(editor)
         scheduleWorkspaceSave(editor)
@@ -3986,6 +5189,7 @@ export function AiCanvas() {
       directCanvasNodePointerRef.current = null
       if (event.button !== 0) return
       if ((event.target as HTMLElement).closest(".canvas-main-toolbar-shell")) return
+      if ((event.target as HTMLElement).closest(CANVAS_NODE_INTERACTIVE_SELECTOR)) return
       const editor = editorRef.current
       if (!editor) return
       if (editor.getCurrentToolId() !== "select") return
@@ -4040,9 +5244,20 @@ export function AiCanvas() {
       viewportPoint: { x: number; y: number }
       pagePoint?: { x: number; y: number }
     }) => {
+      const position = typeof window === "undefined"
+        ? viewportPoint
+        : clampAddNodeMenuPosition({
+            x: viewportPoint.x,
+            y: viewportPoint.y,
+            menuWidth: 190,
+            menuHeight: 220,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            margin: 8,
+          })
       setNodeConnectorMenu({
-        x: viewportPoint.x,
-        y: viewportPoint.y,
+        x: position.x,
+        y: position.y,
         sourceShapeId,
         side,
         pagePoint,
@@ -4051,7 +5266,7 @@ export function AiCanvas() {
     []
   )
 
-  const createVideoNodeFromConnector = useCallback(() => {
+  const createNodeFromConnector = useCallback((targetKind: "text" | "image" | "video" | "script") => {
     const editor = editorRef.current
     const menu = nodeConnectorMenu
     if (!editor || !menu) return
@@ -4059,93 +5274,389 @@ export function AiCanvas() {
     const sourceBounds = editor.getShapePageBounds(menu.sourceShapeId)
     if (!sourceBounds) return
 
-    const videoWidth = 360
-    const videoHeight = 220
+    const config = readApiConfigFromSession()
+    const nodeSpec = targetKind === "text"
+      ? { width: TEXT_NODE_WIDTH, height: TEXT_NODE_HEIGHT, name: TEXT_CANVAS_NAME }
+      : targetKind === "image"
+        ? { width: 420, height: 420, name: IMAGE_CANVAS_NAME }
+        : targetKind === "video"
+          ? { width: 540, height: 320, name: VIDEO_CANVAS_NAME }
+          : { width: SCRIPT_NODE_WIDTH, height: SCRIPT_NODE_HEIGHT, name: SCRIPT_CANVAS_NAME }
     const source = toBounds(sourceBounds)
     const targetCenter =
       menu.pagePoint ??
       (menu.side === "right"
         ? { x: source.x + source.w + 260, y: source.y + source.h / 2 }
         : { x: source.x - 260, y: source.y + source.h / 2 })
-    const videoId = createShapeId()
-    const videoX = targetCenter.x - videoWidth / 2
-    const videoY = targetCenter.y - videoHeight / 2
+    const nodeId = createShapeId()
+    const placement = placeRootCanvasNode(
+      editor,
+      {
+        x: targetCenter.x - nodeSpec.width / 2,
+        y: targetCenter.y - nodeSpec.height / 2,
+        w: nodeSpec.width,
+        h: nodeSpec.height,
+      },
+      {
+        direction: menu.side === "left" ? "left" : "right",
+        margin: 48,
+        excludedIds: new Set([menu.sourceShapeId]),
+      }
+    )
 
+    const nodeMeta = targetKind === "text"
+      ? {
+          kind: "text-node",
+          asuiNode: "text-node",
+          asuiMetaVersion: ASUI_META_VERSION,
+          editorMode: "starter",
+          modelId: config.textModel,
+          prompt: "",
+          content: "",
+          updatedAt: new Date().toISOString(),
+        }
+      : targetKind === "image"
+        ? {
+            kind: "image-holder",
+            asuiNode: "image-holder",
+            asuiMetaVersion: ASUI_META_VERSION,
+            size: { width: nodeSpec.width, height: nodeSpec.height },
+            sizePreset: "custom",
+            layoutMode: "manual",
+            modelId: config.model,
+            prompt: "",
+          }
+        : targetKind === "video"
+          ? {
+              kind: "video-node",
+              asuiNode: "video-node",
+              asuiMetaVersion: ASUI_META_VERSION,
+              status: "draft",
+              modelId: config.videoModel,
+              prompt: "",
+            }
+          : {
+              kind: "script-node",
+              asuiNode: "script-node",
+              asuiMetaVersion: ASUI_META_VERSION,
+              storyboardSchemaVersion: STORYBOARD_SCHEMA_VERSION,
+              scriptSourceText: "",
+              storyboardShots: [],
+              content: "",
+              updatedAt: new Date().toISOString(),
+            }
+
+    editor.markHistoryStoppingPoint("create-connected-canvas-node")
     editor.createShape({
-      id: videoId,
+      id: nodeId,
       type: "frame",
-      x: videoX,
-      y: videoY,
+      parentId: editor.getCurrentPageId(),
+      x: placement.x,
+      y: placement.y,
       props: {
-        w: videoWidth,
-        h: videoHeight,
-        name: VIDEO_CANVAS_NAME,
+        w: nodeSpec.width,
+        h: nodeSpec.height,
+        name: nodeSpec.name,
+        ...(targetKind === "image" ? { color: "blue" as const } : {}),
       },
-      meta: {
-        kind: "video-node",
-        asuiNode: "video-node",
-        asuiMetaVersion: ASUI_META_VERSION,
-        sourceShapeId: menu.sourceShapeId,
-        status: "draft",
-      },
+      meta: nodeMeta,
     })
 
-    editor.select(videoId)
-    setVideoNodeLinks(getVideoNodeLinks(editor))
-    window.requestAnimationFrame(() => setVideoNodeLinks(getVideoNodeLinks(editor)))
+    try {
+      connectCanvasDataShapes(editor, menu.sourceShapeId, nodeId)
+    } catch (error) {
+      editor.deleteShape(nodeId)
+      setToastMessage(
+        error instanceof CanvasDataGraphError ? error.message : "无法创建数据连线"
+      )
+      setNodeConnectorMenu(null)
+      return
+    }
+
+    editor.select(nodeId)
+    setDataNodeLinks(getCanvasDataNodeLinks(editor))
+    setCanvasDataNodes(getCanvasDataNodeOverlays(editor))
+    window.requestAnimationFrame(() => setDataNodeLinks(getCanvasDataNodeLinks(editor)))
     setNodeConnectorMenu(null)
   }, [nodeConnectorMenu])
 
   const startNodeConnector = useCallback(
-    (event: ReactPointerEvent<HTMLButtonElement>, side: ConnectorSide) => {
-      if (selection?.kind !== "holder" && selection?.kind !== "image") return
+    (
+      event: ReactPointerEvent<HTMLButtonElement>,
+      side: ConnectorSide,
+      sourceNode: CanvasDataNodeOverlay
+    ) => {
+      if (getCanvasDataPorts(sourceNode.kind).outputs.length === 0) return
       event.preventDefault()
       event.stopPropagation()
+      nodeConnectorReturnFocusRef.current = event.currentTarget
       event.currentTarget.setPointerCapture(event.pointerId)
       setNodeConnectorMenu(null)
-      setNodeConnectorDrag({
-        sourceShapeId: selection.shapeId as TLShapeId,
+      setNodeInputMenu(null)
+      const drag: NodeConnectorDrag = {
+        sourceShapeId: sourceNode.id,
         side,
         start: { x: event.clientX, y: event.clientY },
         current: { x: event.clientX, y: event.clientY },
         active: false,
-      })
+      }
+      nodeConnectorDragRef.current = drag
+      setNodeConnectorDrag(drag)
+      nodeConnectorPointerCleanupRef.current?.()
+      const move = (pointerEvent: PointerEvent) => {
+        nodeConnectorMoveRef.current(pointerEvent.clientX, pointerEvent.clientY)
+      }
+      const finish = (pointerEvent: PointerEvent) => {
+        nodeConnectorEndRef.current(pointerEvent.clientX, pointerEvent.clientY)
+        window.removeEventListener("pointermove", move)
+        window.removeEventListener("pointerup", finish)
+        window.removeEventListener("pointercancel", cancel)
+        nodeConnectorPointerCleanupRef.current = null
+      }
+      const cancel = () => {
+        nodeConnectorDragRef.current = null
+        setNodeConnectorDrag(null)
+        window.removeEventListener("pointermove", move)
+        window.removeEventListener("pointerup", finish)
+        window.removeEventListener("pointercancel", cancel)
+        nodeConnectorPointerCleanupRef.current = null
+      }
+      window.addEventListener("pointermove", move)
+      window.addEventListener("pointerup", finish)
+      window.addEventListener("pointercancel", cancel)
+      nodeConnectorPointerCleanupRef.current = () => {
+        window.removeEventListener("pointermove", move)
+        window.removeEventListener("pointerup", finish)
+        window.removeEventListener("pointercancel", cancel)
+      }
     },
-    [selection]
+    []
   )
 
-  const updateNodeConnector = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
+  useEffect(() => {
+    if (!nodeConnectorMenu) return
+
+    const frame = window.requestAnimationFrame(() => {
+      nodeConnectorMenuRef.current
+        ?.querySelector<HTMLElement>('[role="menuitem"]')
+        ?.focus()
+    })
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!nodeConnectorMenuRef.current?.contains(event.target as Node)) {
+        setNodeConnectorMenu(null)
+      }
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNodeConnectorMenu(null)
+    }
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true)
+    document.addEventListener("keydown", closeOnEscape)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      document.removeEventListener("pointerdown", closeOnOutsidePointer, true)
+      document.removeEventListener("keydown", closeOnEscape)
+    }
+  }, [nodeConnectorMenu])
+
+  useEffect(() => {
+    if (nodeConnectorMenu) return
+    const returnTarget = nodeConnectorReturnFocusRef.current
+    if (!returnTarget?.isConnected) return
+    const frame = window.requestAnimationFrame(() => {
+      if (returnTarget.isConnected) returnTarget.focus()
+      if (nodeConnectorReturnFocusRef.current === returnTarget) {
+        nodeConnectorReturnFocusRef.current = null
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [nodeConnectorMenu])
+
+  const handleNodeConnectorMenuKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return
+    const items = Array.from(
+      nodeConnectorMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []
+    )
+    if (items.length === 0) return
+    event.preventDefault()
+    const currentIndex = items.indexOf(document.activeElement as HTMLElement)
+    const nextIndex = event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? items.length - 1
+        : event.key === "ArrowDown"
+          ? (currentIndex + 1 + items.length) % items.length
+          : (currentIndex - 1 + items.length) % items.length
+    items[nextIndex]?.focus()
+  }, [])
+
+  const updateNodeConnectorAt = useCallback((clientX: number, clientY: number) => {
     setNodeConnectorDrag((current) => {
       if (!current) return current
-      const next = { x: event.clientX, y: event.clientY }
+      const next = { x: clientX, y: clientY }
       const distance = Math.hypot(next.x - current.start.x, next.y - current.start.y)
-      return {
+      const active = current.active || distance > 8
+      const editor = editorRef.current
+      if (!active || !editor) {
+        const nextDrag = { ...current, current: next, active }
+        nodeConnectorDragRef.current = nextDrag
+        return nextDrag
+      }
+
+      const pagePoint = getPagePointFromViewportPoint(editor, next)
+      const hitShape = editor.getShapeAtPoint(pagePoint, {
+        hitInside: true,
+        hitFrameInside: true,
+        renderingOnly: true,
+      })
+      const targetShapeId = getCanvasDataNodeIdForShape(editor, hitShape) ?? undefined
+      let validation: NodeConnectorDrag["validation"]
+      let validationMessage: string | undefined
+      if (targetShapeId) {
+        try {
+          const graph = buildEffectiveCanvasDataGraph(editor)
+          connectCanvasDataNodes({
+            nodes: graph,
+            sourceNodeId: current.sourceShapeId,
+            targetNodeId: targetShapeId,
+            edgeId: "connector-preview",
+          })
+          validation = "valid"
+        } catch (error) {
+          validation = "invalid"
+          validationMessage =
+            error instanceof CanvasDataGraphError ? error.message : "无法连接这两个节点"
+        }
+      }
+      const nextDrag = {
         ...current,
         current: next,
-        active: current.active || distance > 8,
+        active,
+        targetShapeId,
+        validation,
+        validationMessage,
       }
+      nodeConnectorDragRef.current = nextDrag
+      return nextDrag
     })
   }, [])
 
-  const endNodeConnector = useCallback(
-    (event: ReactPointerEvent<HTMLButtonElement>) => {
-      event.preventDefault()
-      event.stopPropagation()
-      const drag = nodeConnectorDrag
+  const endNodeConnectorAt = useCallback(
+    (clientX: number, clientY: number) => {
+      const drag = nodeConnectorDragRef.current
       if (!drag) return
 
       const editor = editorRef.current
-      const viewportPoint = drag.active ? { x: event.clientX, y: event.clientY } : drag.start
+      const viewportPoint = drag.active ? { x: clientX, y: clientY } : drag.start
       const pagePoint = editor ? getPagePointFromViewportPoint(editor, viewportPoint) : undefined
+      if (editor && drag.active && drag.targetShapeId) {
+        if (drag.validation !== "valid") {
+          setToastMessage(drag.validationMessage ?? "无法连接这两个节点")
+          nodeConnectorDragRef.current = null
+          setNodeConnectorDrag(null)
+          return
+        }
+        try {
+          editor.markHistoryStoppingPoint("connect-canvas-data-nodes")
+          connectCanvasDataShapes(editor, drag.sourceShapeId, drag.targetShapeId)
+          setDataNodeLinks(getCanvasDataNodeLinks(editor))
+          syncSelection(editor)
+          setToastMessage("数据引用已连接；上游变化时下游会标记过期")
+        } catch (error) {
+          setToastMessage(
+            error instanceof CanvasDataGraphError ? error.message : "无法连接这两个节点"
+          )
+        }
+        nodeConnectorDragRef.current = null
+        setNodeConnectorDrag(null)
+        return
+      }
       openNodeConnectorMenu({
         sourceShapeId: drag.sourceShapeId,
         side: drag.side,
         viewportPoint,
         pagePoint: drag.active ? pagePoint : undefined,
       })
+      nodeConnectorDragRef.current = null
       setNodeConnectorDrag(null)
     },
-    [nodeConnectorDrag, openNodeConnectorMenu]
+    [openNodeConnectorMenu, syncSelection]
+  )
+
+  useEffect(() => {
+    nodeConnectorMoveRef.current = updateNodeConnectorAt
+    nodeConnectorEndRef.current = endNodeConnectorAt
+    return () => nodeConnectorPointerCleanupRef.current?.()
+  }, [endNodeConnectorAt, updateNodeConnectorAt])
+
+  const openSelectedNodeInputs = useCallback(
+    (
+      event: ReactPointerEvent<HTMLButtonElement>,
+      targetNode: CanvasDataNodeOverlay
+    ) => {
+      const editor = editorRef.current
+      if (!editor) return
+      event.preventDefault()
+      event.stopPropagation()
+      const inputs = getCanvasDataInputSummaries(editor, targetNode.id)
+      if (inputs.length === 0) {
+        setToastMessage("这个节点还没有上游数据引用")
+        return
+      }
+      const bounds = event.currentTarget.getBoundingClientRect()
+      setNodeInputMenu({
+        x: Math.max(16, Math.min(bounds.right + 10, window.innerWidth - 292)),
+        y: Math.max(180, Math.min(bounds.top + bounds.height / 2, window.innerHeight - 180)),
+        targetShapeId: targetNode.id,
+        inputs,
+      })
+      setNodeConnectorMenu(null)
+    },
+    []
+  )
+
+  const removeNodeInput = useCallback(
+    (edgeId: string) => {
+      const editor = editorRef.current
+      const menu = nodeInputMenu
+      if (!editor || !menu) return
+      const targetShape = editor.getShape(menu.targetShapeId)
+      if (!targetShape) return
+      const currentMeta = shapeMeta(targetShape)
+      const removedEdge = parseCanvasDataInputs(currentMeta).find((edge) => edge.id === edgeId)
+      const nextMeta = removeCanvasDataInput(currentMeta, edgeId)
+      const remainingEdges = parseCanvasDataInputs(nextMeta)
+      const kind = getCanvasDataNodeKind(targetShape)
+      const hasOutput = hasCanvasDataNodeOutput(editor, targetShape, kind)
+      const nextLegacySource = remainingEdges.find((edge) => edge.dataType === "image")?.sourceNodeId
+
+      editor.markHistoryStoppingPoint("remove-canvas-data-input")
+      editor.updateShape({
+        id: targetShape.id,
+        type: targetShape.type,
+        meta: {
+          ...nextMeta,
+          sourceShapeId: nextLegacySource ?? null,
+          dataState: hasOutput ? "stale" : "fresh",
+          staleFromNodeIds: hasOutput && removedEdge
+            ? Array.from(
+                new Set([
+                  ...getStringArrayMetaValue(currentMeta, "staleFromNodeIds"),
+                  removedEdge.sourceNodeId,
+                ])
+              )
+            : getStringArrayMetaValue(currentMeta, "staleFromNodeIds"),
+          staleAt: hasOutput
+            ? new Date().toISOString()
+            : getStringMetaValue(currentMeta, "staleAt") ?? null,
+        },
+      })
+      const inputs = getCanvasDataInputSummaries(editor, menu.targetShapeId)
+      setNodeInputMenu(inputs.length > 0 ? { ...menu, inputs } : null)
+      setDataNodeLinks(getCanvasDataNodeLinks(editor))
+      syncSelection(editor)
+      setToastMessage("已移除数据引用")
+    },
+    [nodeInputMenu, syncSelection]
   )
 
   const updateHolderSize = useCallback(
@@ -4253,7 +5764,7 @@ export function AiCanvas() {
         },
       })
       syncGeneratedMediaToCanvasFrame(editor, videoId, normalizedSize)
-      setVideoNodeLinks(getVideoNodeLinks(editor))
+      setDataNodeLinks(getCanvasDataNodeLinks(editor))
     },
     [selection]
   )
@@ -4285,12 +5796,19 @@ export function AiCanvas() {
         ? atPagePoint
         : editor.getViewportPageBounds().center
     const id = createShapeId()
+    const placement = placeRootCanvasNode(editor, {
+      x: center.x - holderSize.width / 2,
+      y: center.y - holderSize.height / 2,
+      w: holderSize.width,
+      h: holderSize.height,
+    })
 
     editor.createShape({
       id,
       type: "frame",
-      x: center.x - holderSize.width / 2,
-      y: center.y - holderSize.height / 2,
+      parentId: editor.getCurrentPageId(),
+      x: placement.x,
+      y: placement.y,
       props: {
         w: holderSize.width,
         h: holderSize.height,
@@ -4304,10 +5822,21 @@ export function AiCanvas() {
         size: holderSize,
         sizePreset: "custom",
         layoutMode: "manual",
+        modelId: readApiConfigFromSession().model,
+        imageGenerationSettings: DEFAULT_IMAGE_GENERATION_SETTINGS,
+        prompt: "",
       },
     })
     editor.select(id)
-    editor.zoomToSelection({ animation: { duration: 220 } })
+    focusCanvasShape(editor, id)
+    window.setTimeout(() => {
+      const currentEditor = editorRef.current
+      if (!currentEditor || currentEditor.getOnlySelectedShapeId() !== id) return
+      const viewportBounds = getViewportShapeBounds(currentEditor, id)
+      if (!viewportBounds) return
+      revealDockedGenerationPanel(currentEditor, id, viewportBounds)
+      setGenerationPanelPosition(getFloatingPanelPosition(viewportBounds))
+    }, 260)
     setStatus("idle")
     setStatusDetail("")
   }, [clearGenerationOverlay, holderSize])
@@ -4324,12 +5853,19 @@ export function AiCanvas() {
     const videoWidth = 360
     const videoHeight = 220
     const videoId = createShapeId()
+    const placement = placeRootCanvasNode(editor, {
+      x: center.x - videoWidth / 2,
+      y: center.y - videoHeight / 2,
+      w: videoWidth,
+      h: videoHeight,
+    })
 
     editor.createShape({
       id: videoId,
       type: "frame",
-      x: center.x - videoWidth / 2,
-      y: center.y - videoHeight / 2,
+      parentId: editor.getCurrentPageId(),
+      x: placement.x,
+      y: placement.y,
       props: {
         w: videoWidth,
         h: videoHeight,
@@ -4341,6 +5877,8 @@ export function AiCanvas() {
         asuiMetaVersion: ASUI_META_VERSION,
         status: "draft",
         creationMode: "standalone",
+        modelId: readApiConfigFromSession().videoModel,
+        prompt: "",
       },
     })
 
@@ -4348,10 +5886,132 @@ export function AiCanvas() {
     setVideoReferenceImages([])
     setVideoUploadedReferences([])
     editor.select(videoId)
-    editor.zoomToSelection({ animation: { duration: 220 } })
+    focusCanvasShape(editor, videoId)
     setStatus("idle")
     setStatusDetail("")
   }, [clearGenerationOverlay])
+
+  const createTextNode = useCallback((atPagePoint?: { x: number; y: number }) => {
+    const editor = editorRef.current
+    if (!editor) return
+    clearGenerationOverlay()
+
+    const center =
+      typeof atPagePoint?.x === "number" && typeof atPagePoint?.y === "number"
+        ? atPagePoint
+        : editor.getViewportPageBounds().center
+    const config = readApiConfigFromSession()
+    const textId = createShapeId()
+    const placement = placeRootCanvasNode(editor, {
+      x: center.x - TEXT_NODE_WIDTH / 2,
+      y: center.y - TEXT_NODE_HEIGHT / 2,
+      w: TEXT_NODE_WIDTH,
+      h: TEXT_NODE_HEIGHT,
+    })
+
+    editor.markHistoryStoppingPoint("add-text-node")
+    editor.createShape({
+      id: textId,
+      type: "frame",
+      parentId: editor.getCurrentPageId(),
+      x: placement.x,
+      y: placement.y,
+      props: {
+        w: TEXT_NODE_WIDTH,
+        h: TEXT_NODE_HEIGHT,
+        name: TEXT_CANVAS_NAME,
+      },
+      meta: {
+        kind: "text-node",
+        asuiNode: "text-node",
+        asuiMetaVersion: ASUI_META_VERSION,
+        modelId: config.textModel,
+        editorMode: "starter",
+        prompt: "",
+        content: "",
+        updatedAt: new Date().toISOString(),
+      },
+    })
+
+    editor.select(textId)
+    focusCanvasShape(editor, textId)
+    setStatus("idle")
+    setStatusDetail("")
+  }, [clearGenerationOverlay])
+
+  const createScriptNode = useCallback((atPagePoint?: { x: number; y: number }) => {
+    const editor = editorRef.current
+    if (!editor) return
+    clearGenerationOverlay()
+
+    const center =
+      typeof atPagePoint?.x === "number" && typeof atPagePoint?.y === "number"
+        ? atPagePoint
+        : editor.getViewportPageBounds().center
+    const scriptId = createShapeId()
+    const placement = placeRootCanvasNode(editor, {
+      x: center.x - SCRIPT_NODE_WIDTH / 2,
+      y: center.y - SCRIPT_NODE_HEIGHT / 2,
+      w: SCRIPT_NODE_WIDTH,
+      h: SCRIPT_NODE_HEIGHT,
+    })
+
+    editor.createShape({
+      id: scriptId,
+      type: "frame",
+      parentId: editor.getCurrentPageId(),
+      x: placement.x,
+      y: placement.y,
+      props: {
+        w: SCRIPT_NODE_WIDTH,
+        h: SCRIPT_NODE_HEIGHT,
+        name: SCRIPT_CANVAS_NAME,
+      },
+      meta: {
+        kind: "script-node",
+        asuiNode: "script-node",
+        asuiMetaVersion: ASUI_META_VERSION,
+        storyboardSchemaVersion: STORYBOARD_SCHEMA_VERSION,
+        scriptSourceText: "",
+        storyboardShots: [],
+        content: "",
+        updatedAt: new Date().toISOString(),
+      },
+    })
+
+    editor.select(scriptId)
+    focusCanvasShape(editor, scriptId)
+    setStatus("idle")
+    setStatusDetail("")
+  }, [clearGenerationOverlay])
+
+  const convertSelectedNativeText = useCallback(() => {
+    const editor = editorRef.current
+    const action = nativeTextConversionAction
+    if (!editor || !action) return
+
+    const nativeText = editor.getShape(action.shapeId)
+    const result = convertNativeTextShapeToAiTextNode(nativeText, {
+      defaultModel: readApiConfigFromSession().textModel,
+      width: TEXT_NODE_WIDTH,
+      height: TEXT_NODE_HEIGHT,
+    })
+    if (!result.ok) {
+      setToastMessage(result.message)
+      return
+    }
+
+    const textNodeId = createShapeId()
+    editor.markHistoryStoppingPoint("convert-native-text-to-ai-node")
+    editor.createShape({
+      id: textNodeId,
+      ...result.shape,
+    })
+    editor.deleteShape(action.shapeId)
+    editor.select(textNodeId)
+    setNativeTextConversionAction(null)
+    setToastMessage("已转换为可选模型、可连接的 AI 文本节点")
+  }, [nativeTextConversionAction])
 
   const handleCanvasDoubleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
@@ -4392,13 +6052,7 @@ export function AiCanvas() {
 
       switch (id) {
         case "text": {
-          // tldraw's own double-click text creation is disabled, so create the
-          // shape from its defaults and drop straight into editing.
-          const textId = createShapeId()
-          editor.markHistoryStoppingPoint("add-node-menu-text")
-          editor.createShape({ id: textId, type: "text", x: pagePoint.x, y: pagePoint.y })
-          editor.select(textId)
-          editor.setEditingShape(textId)
+          createTextNode(pagePoint)
           break
         }
         case "image":
@@ -4406,6 +6060,9 @@ export function AiCanvas() {
           break
         case "video":
           createStandaloneVideoNode(pagePoint)
+          break
+        case "script":
+          createScriptNode(pagePoint)
           break
         case "upload":
           addNodeUploadPointRef.current = pagePoint
@@ -4415,7 +6072,7 @@ export function AiCanvas() {
           break
       }
     },
-    [addNodeMenu, createHolder, createStandaloneVideoNode]
+    [addNodeMenu, createHolder, createScriptNode, createStandaloneVideoNode, createTextNode]
   )
 
   const handleAddNodeUploadChange = useCallback(
@@ -4442,6 +6099,85 @@ export function AiCanvas() {
     [syncSelection]
   )
 
+  const updateSelectedImageModel = useCallback((modelId: string) => {
+    const normalized = modelId.trim()
+    if (!normalized) return
+    setImageModel(normalized)
+    const editor = editorRef.current
+    if (!editor || selection?.kind !== "holder") return
+    const shape = editor.getShape(selection.shapeId as TLShapeId)
+    if (!shape) return
+    editor.markHistoryStoppingPoint("change-image-node-model")
+    editor.updateShape({
+      id: shape.id,
+      type: shape.type,
+      meta: withNodeModelId(shapeMeta(shape), normalized),
+    })
+  }, [selection])
+
+  const updateSelectedImagePrompt = useCallback((value: string) => {
+    setPrompt(value)
+    const editor = editorRef.current
+    if (!editor || selection?.kind !== "holder") return
+    const shape = editor.getShape(selection.shapeId as TLShapeId)
+    if (!shape) return
+    editor.updateShape({
+      id: shape.id,
+      type: shape.type,
+      meta: { ...shapeMeta(shape), prompt: value, promptSource: "manual" },
+    })
+  }, [selection])
+
+  const updateSelectedImageGenerationSettings = useCallback((next: ImageGenerationSettings) => {
+    setImageGenerationSettings(next)
+    const editor = editorRef.current
+    if (!editor || selection?.kind !== "holder") return
+    const shape = editor.getShape(selection.shapeId as TLShapeId)
+    const bounds = editor.getShapePageBounds(selection.shapeId as TLShapeId)
+    if (!shape || !bounds) return
+    editor.markHistoryStoppingPoint("change-image-generation-settings")
+    editor.updateShape({
+      id: shape.id,
+      type: shape.type,
+      meta: { ...shapeMeta(shape), imageGenerationSettings: next },
+    })
+    const [ratioWidth, ratioHeight] = next.aspectRatio.split(":").map(Number)
+    const longEdge = Math.max(bounds.w, bounds.h)
+    const displaySize = ratioWidth >= ratioHeight
+      ? { width: longEdge, height: longEdge * ratioHeight / ratioWidth }
+      : { width: longEdge * ratioWidth / ratioHeight, height: longEdge }
+    updateHolderSize(displaySize, "custom")
+  }, [selection, updateHolderSize])
+
+  const updateSelectedVideoModel = useCallback((modelId: string) => {
+    const normalized = modelId.trim()
+    if (!normalized) return
+    setVideoModel(normalized)
+    const editor = editorRef.current
+    if (!editor || selection?.kind !== "video") return
+    const shape = editor.getShape(selection.shapeId as TLShapeId)
+    if (!shape) return
+    editor.markHistoryStoppingPoint("change-video-node-model")
+    editor.updateShape({
+      id: shape.id,
+      type: shape.type,
+      meta: withNodeModelId(shapeMeta(shape), normalized),
+    })
+  }, [selection])
+
+  const updateSelectedVideoPrompt = useCallback((value: string) => {
+    setVideoPrompt(value)
+    const editor = editorRef.current
+    if (!editor || selection?.kind !== "video") return
+    const shape = editor.getShape(selection.shapeId as TLShapeId)
+    if (!shape) return
+    editor.updateShape({
+      id: shape.id,
+      type: shape.type,
+      meta: { ...shapeMeta(shape), prompt: value },
+    })
+  }, [selection])
+
   const fillHolder = useCallback(async (options: { rethrow?: boolean } = {}) => {
     const editor = editorRef.current
     if (!editor || selection?.kind !== "holder") return
@@ -4449,18 +6185,49 @@ export function AiCanvas() {
     const bounds = editor.getShapePageBounds(holderId)
     if (!bounds) return
 
+    if (getEffectiveCanvasDataNodeState(editor, holderId) === "missing") {
+      const message = "上游引用缺失，请重新连接后生成"
+      setStatus("error")
+      setStatusDetail(message)
+      setToastMessage(message)
+      return
+    }
+
     showGenerationOverlay(holderId, "正在生成图片", "shaping")
     setStatus("generating")
     setStatusDetail("")
     try {
       const imageBounds = toBounds(bounds)
-      const version = await persistImageVersion(
-        await generateImageVersion({
-          prompt,
-          bounds: imageBounds,
-          referenceImageSrcs: referenceImages.map((image) => image.src),
-        })
+      const promptTransfer = resolveCanvasPromptTransfer(
+        prompt,
+        getCanvasDataTextInputs(editor, holderId)
       )
+      if (promptTransfer.state === "missing") {
+        setStatus("error")
+        setStatusDetail("上游引用缺失，请重新连接后生成")
+        setToastMessage("上游引用缺失，请重新连接后生成")
+        clearGenerationOverlay()
+        return
+      }
+      const effectivePrompt = promptTransfer.prompt
+      const requestSize = imageDimensionsForSettings(imageGenerationSettings)
+      const generatedVersions: ImageVersion[] = []
+      for (let index = 0; index < imageGenerationSettings.count; index += 1) {
+        generatedVersions.push(await persistImageVersion(
+          await generateImageVersion({
+            prompt: effectivePrompt,
+            bounds: imageBounds,
+            requestSize,
+            quality: imageGenerationSettings.quality,
+            referenceImageSrcs: [...imageNodeReferenceImages, ...referenceImages].map(
+              (image) => image.src
+            ),
+            modelId: imageModel,
+          })
+        ))
+      }
+      const [version, ...additionalVersions] = generatedVersions
+      if (!version) throw new Error("图片服务未返回结果")
       const holderShape = editor.getShape(holderId)
       const imageId =
         holderShape?.type === "frame"
@@ -4487,11 +6254,24 @@ export function AiCanvas() {
             asuiMetaVersion: ASUI_META_VERSION,
             latestImageShapeId: imageId,
             latestVersionId: version.versionId,
+            modelId: imageModel,
+            prompt: prompt.trim(),
+            resolvedPrompt: effectivePrompt,
+            imageGenerationSettings,
           },
         })
       }
+      additionalVersions.forEach((additionalVersion, index) => {
+        const placement = placeRootCanvasNode(editor, {
+          x: imageBounds.x + (imageBounds.w + 48) * (index + 1),
+          y: imageBounds.y,
+          w: imageBounds.w,
+          h: imageBounds.h,
+        })
+        createImageHolderWithImage(editor, additionalVersion, placement)
+      })
       editor.select(holderId)
-      setVersions((current) => [...current, version])
+      setVersions((current) => [...current, ...generatedVersions])
       setStatus("success")
       clearGenerationOverlay()
     } catch (error) {
@@ -4504,7 +6284,7 @@ export function AiCanvas() {
       clearGenerationOverlay()
       if (options.rethrow) throw error
     }
-  }, [clearGenerationOverlay, prompt, referenceImages, selection, showGenerationOverlay])
+  }, [clearGenerationOverlay, imageGenerationSettings, imageModel, imageNodeReferenceImages, prompt, referenceImages, selection, showGenerationOverlay])
 
   const editFromAnnotation = useCallback(async (options: { rethrow?: boolean } = {}) => {
     const editor = editorRef.current
@@ -4561,7 +6341,7 @@ export function AiCanvas() {
       attachVersionLinkToImage(editor, imageId, annotationAction.imageId, [annotationAction.annotationId])
       setVersionNodeLinks(getVersionNodeLinks(editor))
       editor.select(holderId)
-      editor.zoomToSelection({ animation: { duration: 240 } })
+      focusCanvasShape(editor, holderId, 240)
       setVersions((current) => [...current, version])
       setStatus("success")
       clearGenerationOverlay()
@@ -4627,7 +6407,7 @@ export function AiCanvas() {
       })
       const imageId = createImageShape(editor, version, imageBounds)
       editor.select(imageId)
-      editor.zoomToSelection({ animation: { duration: 240 } })
+      focusCanvasShape(editor, imageId, 240)
       setVersions((current) => [...current, version])
       setStatus("success")
       setStatusDetail("")
@@ -4715,7 +6495,7 @@ export function AiCanvas() {
       setVersionNodeLinks(getVersionNodeLinks(editor))
       setVersions((current) => [...current, version])
       editor.select(resultHolderId)
-      editor.zoomToSelection({ animation: { duration: 240 } })
+      focusCanvasShape(editor, resultHolderId, 240)
       setStatus("success")
       setStatusDetail("")
       clearGenerationOverlay()
@@ -4805,7 +6585,7 @@ export function AiCanvas() {
       )
       setVersionNodeLinks(getVersionNodeLinks(editor))
       editor.select(holderId)
-      editor.zoomToSelection({ animation: { duration: 240 } })
+      focusCanvasShape(editor, holderId, 240)
       setVersions((current) => [...current, version])
       setStatus("success")
       clearGenerationOverlay()
@@ -4861,7 +6641,7 @@ export function AiCanvas() {
         )
         setVersionNodeLinks(getVersionNodeLinks(editor))
         editor.select(holderId)
-        editor.zoomToSelection({ animation: { duration: 240 } })
+        focusCanvasShape(editor, holderId, 240)
         setVersions((current) => [...current, savedVersion])
         setStatus("success")
         setStatusDetail("")
@@ -4908,14 +6688,15 @@ export function AiCanvas() {
       const viewport = editor.getViewportPageBounds()
       const width = Math.min(savedVersion.width, Math.max(240, viewport.w * 0.4))
       const height = Math.max(120, width * (savedVersion.height / Math.max(1, savedVersion.width)))
-      const { holderId } = createImageHolderWithImage(editor, savedVersion, {
+      const placement = placeRootCanvasNode(editor, {
         x: viewport.x + viewport.w / 2 - width / 2,
         y: viewport.y + viewport.h / 2 - height / 2,
         w: width,
         h: height,
       })
+      const { holderId } = createImageHolderWithImage(editor, savedVersion, placement)
       editor.select(holderId)
-      editor.zoomToSelection({ animation: { duration: 240 } })
+      focusCanvasShape(editor, holderId, 240)
       setVersions((current) => [...current, savedVersion])
       setStatus("success")
       setStatusDetail("")
@@ -5092,7 +6873,7 @@ export function AiCanvas() {
           .getSelectedShapeIds()
           .filter((id) => {
             const shape = editor.getShape(id as TLShapeId)
-            return Boolean(shape && ANNOTATION_TYPES.has(shape.type))
+            return isCanvasAnnotationShape(shape)
           }),
         prompt: selectedPrompt,
         width: holderSize.width,
@@ -5541,12 +7322,21 @@ export function AiCanvas() {
     const imageReferenceCount = [...videoReferenceImages, ...videoUploadedReferences].filter(
       (reference) => reference.mediaType !== "video"
     ).length
-    const videoReferenceCount = videoUploadedReferences.filter((reference) => reference.mediaType === "video").length
+    const videoReferenceCount = [...videoReferenceImages, ...videoUploadedReferences].filter(
+      (reference) => reference.mediaType === "video"
+    ).length
     const currentMeta = shapeMeta(videoShape)
     const existingTaskId = typeof currentMeta.videoTaskId === "string" ? currentMeta.videoTaskId : ""
     const isResumableTask =
       Boolean(existingTaskId) &&
       (currentMeta.status === "video-task-created" || currentMeta.status === "generating-video")
+    if (!isResumableTask && getEffectiveCanvasDataNodeState(editor, videoShape.id) === "missing") {
+      const message = "上游引用缺失，请重新连接后生成"
+      setStatus("error")
+      setStatusDetail(message)
+      setToastMessage(message)
+      return
+    }
     const activeDurationSeconds =
       isResumableTask && typeof currentMeta.durationSeconds === "number"
         ? currentMeta.durationSeconds
@@ -5559,13 +7349,26 @@ export function AiCanvas() {
         currentMeta.resolution === "4K")
         ? (currentMeta.resolution as VideoResolution)
         : videoResolution
-    const activePrompt = isResumableTask && typeof currentMeta.prompt === "string" ? currentMeta.prompt : videoPrompt.trim()
+    const activePrompt =
+      isResumableTask && typeof currentMeta.resolvedPrompt === "string"
+        ? currentMeta.resolvedPrompt
+        : isResumableTask && typeof currentMeta.prompt === "string"
+          ? currentMeta.prompt
+        : resolveCanvasPromptTransfer(
+            videoPrompt,
+            getCanvasDataTextInputs(editor, videoShape.id)
+          ).prompt
+    const activeModel = isResumableTask
+      ? resolveNodeModelId(currentMeta, videoModel)
+      : videoModel
     const nextMeta = {
       ...currentMeta,
       status: "generating-video",
-      prompt: activePrompt,
+      prompt: videoPrompt.trim(),
+      resolvedPrompt: activePrompt,
       durationSeconds: activeDurationSeconds,
       resolution: activeResolution,
+      modelId: activeModel,
       imageReferenceCount,
       videoReferenceCount,
       updatedAt: new Date().toISOString(),
@@ -5629,6 +7432,7 @@ export function AiCanvas() {
                 taskId: existingTaskId,
                 durationSeconds: activeDurationSeconds,
                 resolution: activeResolution,
+                modelId: activeModel,
               }),
           }
         : await generateVideoResult({
@@ -5637,6 +7441,7 @@ export function AiCanvas() {
             referenceAssets: [...transferableUpstreamReferences, ...transferableUploadedReferences],
             durationSeconds: activeDurationSeconds,
             resolution: activeResolution,
+            modelId: activeModel,
           })
       videoPollingTaskRef.current = task.taskId
       editor.updateShape({
@@ -5682,7 +7487,7 @@ export function AiCanvas() {
 
       const videoId = createVideoShape(editor, {
         src: video.src,
-        prompt: videoPrompt.trim(),
+        prompt: activePrompt,
         bounds: {
           x: 0,
           y: 0,
@@ -5731,7 +7536,7 @@ export function AiCanvas() {
     } finally {
       clearGenerationOverlay()
     }
-  }, [clearGenerationOverlay, selection, showGenerationOverlay, videoDurationSeconds, videoPrompt, videoReferenceImages, videoResolution, videoUploadedReferences])
+  }, [clearGenerationOverlay, selection, showGenerationOverlay, videoDurationSeconds, videoModel, videoPrompt, videoReferenceImages, videoResolution, videoUploadedReferences])
 
   useEffect(() => {
     const editor = editorRef.current
@@ -5748,6 +7553,24 @@ export function AiCanvas() {
     if (!shouldResume) return
     void fillVideoNode()
   }, [fillVideoNode, selection, status])
+
+  const imageModelChoices = buildNodeModelChoices({
+    catalogModels: listCatalogModels(modelCatalog, {
+      baseUrl: runtimeApiConfig.baseUrl,
+      modality: "image",
+    }),
+    currentModel: imageModel,
+    fallbackModel: runtimeApiConfig.model,
+  })
+  const videoModelChoices = buildNodeModelChoices({
+    catalogModels: listCatalogModels(modelCatalog, {
+      baseUrl: runtimeApiConfig.videoBaseUrl,
+      modality: "video",
+    }),
+    currentModel: videoModel,
+    fallbackModel: runtimeApiConfig.videoModel,
+  })
+  const selectedDataNodeHasTextInput = selectedDataNodeHasUsableText
 
   return (
     <div className="flex h-screen min-h-0 overflow-hidden">
@@ -5792,7 +7615,6 @@ export function AiCanvas() {
           />
         </CanvasMainToolbarContext.Provider>
       </div>
-      <LhyBrand />
       {generationOverlay && (
         <CanvasGenerationStatusOverlay
           bounds={generationOverlay.bounds}
@@ -5800,6 +7622,26 @@ export function AiCanvas() {
           state={generationOverlay.state}
           effect={generationOverlay.effect}
         />
+      )}
+      {nativeTextConversionAction && (
+        <div
+          className="absolute z-30"
+          style={{
+            left: nativeTextConversionAction.x,
+            top: nativeTextConversionAction.y,
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <Button
+            type="button"
+            size="sm"
+            className="h-8 gap-1.5 rounded-full px-3 text-xs shadow-xl"
+            onClick={convertSelectedNativeText}
+          >
+            <Sparkles className="size-3.5" aria-hidden="true" />
+            转为 AI 文本节点
+          </Button>
+        </div>
       )}
       {toastMessage && (
         <div className="canvas-toast" role="status" aria-live="polite">
@@ -5946,56 +7788,112 @@ export function AiCanvas() {
           onCancel={stopSlicing}
         />
       )}
-      {videoNodeLinks.length + versionNodeLinks.length > 0 && (
-        <svg className="video-node-link-layer" aria-hidden="true">
-          {[...videoNodeLinks, ...versionNodeLinks].map((link) => {
-            const controlOffset = Math.max(80, Math.abs(link.target.x - link.source.x) * 0.45)
-            const sourceDirection = link.source.x <= link.target.x ? 1 : -1
-            const d = `M ${link.source.x} ${link.source.y} C ${link.source.x + controlOffset * sourceDirection} ${
-              link.source.y
-            }, ${link.target.x - controlOffset * sourceDirection} ${link.target.y}, ${link.target.x} ${
-              link.target.y
-            }`
-            return (
-              <g key={link.id}>
-                <path className="video-node-link-layer__base" d={d} />
-                <path className="video-node-link-layer__glow" d={d} />
-                <path className="video-node-link-layer__pulse" d={d} />
-              </g>
-            )
-          })}
-        </svg>
-      )}
-      {(selection?.kind === "holder" || selection?.kind === "image") && holderViewportBounds && (
-        <>
-          {(["left", "right"] as const).map((side) => {
-            const anchor = connectorAnchor(holderViewportBounds, side)
-            const outwardOffset = side === "left" ? -14 : 14
-            return (
-              <Button
-                key={side}
+      <CanvasNodeLinkLayer links={[...dataNodeLinks, ...versionNodeLinks]} />
+      {canvasDataNodes.map((node) => {
+        const ports = getCanvasDataPorts(node.kind)
+        const inputDataType = node.inputEdges[0]?.dataType ?? ports.inputs[0]?.dataTypes[0]
+        const outputDataType = ports.outputs[0]?.dataTypes[0]
+        const inputAnchor = connectorAnchor(node.bounds, "left")
+        const outputAnchor = connectorAnchor(node.bounds, "right")
+        const isDragTarget = nodeConnectorDrag?.active && nodeConnectorDrag.targetShapeId === node.id
+        const attraction = isDragTarget
+          ? connectorAttraction({ pointer: nodeConnectorDrag.current, anchor: inputAnchor })
+          : { x: 0, y: 0 }
+        const inputStyle = {
+          left: inputAnchor.x,
+          top: inputAnchor.y,
+          "--connector-attract-x": `${attraction.x}px`,
+          "--connector-attract-y": `${attraction.y}px`,
+        } as CSSProperties
+        const initialSize = node.size
+
+        return (
+          <div className="canvas-data-port-group" key={node.id}>
+            {(node.kind === "image" || node.kind === "video") && (
+              <CanvasMediaNodeOverlay
+                bounds={node.bounds}
+                zoom={node.zoom}
+                kind={node.kind}
+                isEmpty={!node.hasOutput}
+                dataState={node.dataState}
+                inputCount={node.inputEdges.length}
+                onResize={initialSize ? (delta) => {
+                  const editor = editorRef.current
+                  const shape = editor?.getShape(node.id)
+                  if (!editor || !shape || shape.type !== "frame") return
+                  if (node.kind !== "image" && node.kind !== "video") return
+                  const next = resizeCanvasNodeSize({
+                    kind: node.kind,
+                    initial: initialSize,
+                    delta,
+                    zoom: editor.getZoomLevel(),
+                  })
+                  editor.updateShape({
+                    id: shape.id,
+                    type: shape.type,
+                    props: { w: next.width, h: next.height },
+                  })
+                  syncGeneratedMediaToCanvasFrame(editor, shape.id, {
+                    width: next.width,
+                    height: next.height,
+                  })
+                } : undefined}
+              />
+            )}
+            {ports.inputs.length > 0 ? (
+              <button
                 type="button"
-                size="icon-xs"
-                variant="outline"
-                className="node-connector-button"
-                style={{
-                  left: anchor.x + outwardOffset,
-                  top: anchor.y,
-                }}
-                aria-label={side === "left" ? "从左侧新增节点" : "从右侧新增节点"}
-                onPointerDown={(event) => startNodeConnector(event, side)}
-                onPointerMove={updateNodeConnector}
-                onPointerUp={endNodeConnector}
-                onPointerCancel={() => setNodeConnectorDrag(null)}
+                className={`canvas-data-port canvas-data-port--input${inputDataType ? ` is-type-${inputDataType}` : ""}${node.dataState !== "fresh" ? ` is-${node.dataState}` : ""}${node.selected ? " is-selected" : ""}${isDragTarget ? ` is-attracted is-${nodeConnectorDrag.validation ?? "invalid"}` : ""}`}
+                style={inputStyle}
+                aria-label={`查看上游数据引用，共 ${node.inputEdges.length} 个`}
+                title={node.inputEdges.length > 0 ? `查看 ${node.inputEdges.length} 个上游引用` : "连接输入"}
+                onPointerDown={(event) => openSelectedNodeInputs(event, node)}
+                onPointerMove={(event) => followConnectorPointer(event, inputAnchor)}
+                onPointerLeave={resetConnectorPointer}
               >
-                <Plus className="size-3" />
-              </Button>
-            )
-          })}
-        </>
-      )}
+                <span className="canvas-data-port__dot" aria-hidden="true" />
+              </button>
+            ) : null}
+            {ports.outputs.length > 0 ? (
+              <button
+                type="button"
+                className={`canvas-data-port canvas-data-port--output${outputDataType ? ` is-type-${outputDataType}` : ""}${node.selected ? " is-selected" : ""}`}
+                style={{ left: outputAnchor.x, top: outputAnchor.y }}
+                aria-label={`拖动连接${ports.outputs[0]?.label ?? "节点输出"}`}
+                title="拖到另一个节点，建立数据引用"
+                onPointerDown={(event) => startNodeConnector(event, "right", node)}
+                onPointerMove={(event) => {
+                  followConnectorPointer(event, outputAnchor)
+                  updateNodeConnectorAt(event.clientX, event.clientY)
+                }}
+                onPointerLeave={resetConnectorPointer}
+                onPointerUp={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  nodeConnectorEndRef.current(event.clientX, event.clientY)
+                  nodeConnectorPointerCleanupRef.current?.()
+                  nodeConnectorPointerCleanupRef.current = null
+                }}
+                onPointerCancel={() => {
+                  nodeConnectorPointerCleanupRef.current?.()
+                  nodeConnectorPointerCleanupRef.current = null
+                  nodeConnectorDragRef.current = null
+                  setNodeConnectorDrag(null)
+                }}
+              >
+                <span className="canvas-data-port__dot" aria-hidden="true">
+                  <Plus className="size-2.5" />
+                </span>
+              </button>
+            ) : null}
+          </div>
+        )
+      })}
       {nodeConnectorDrag?.active && (
-        <svg className="node-connector-drag-line" aria-hidden="true">
+        <svg
+          className={`node-connector-drag-line${nodeConnectorDrag.validation ? ` is-${nodeConnectorDrag.validation}` : ""}`}
+          aria-hidden="true"
+        >
           <path
             d={`M ${nodeConnectorDrag.start.x} ${nodeConnectorDrag.start.y} C ${
               (nodeConnectorDrag.start.x + nodeConnectorDrag.current.x) / 2
@@ -6008,14 +7906,65 @@ export function AiCanvas() {
       )}
       {nodeConnectorMenu && (
         <div
+          ref={nodeConnectorMenuRef}
           className="node-connector-menu"
           style={{ left: nodeConnectorMenu.x, top: nodeConnectorMenu.y }}
           onPointerDown={(event) => event.stopPropagation()}
+          onKeyDown={handleNodeConnectorMenuKeyDown}
+          role="menu"
+          aria-label="引用节点生成菜单"
         >
-          <Button type="button" variant="ghost" onClick={createVideoNodeFromConnector}>
+          <p className="node-connector-menu__label">引用该节点生成</p>
+          <Button type="button" variant="ghost" role="menuitem" onClick={() => createNodeFromConnector("text")}>
+            <span>文本</span>
+          </Button>
+          <Button type="button" variant="ghost" role="menuitem" onClick={() => createNodeFromConnector("image")}>
+            <span>图片</span>
+          </Button>
+          <Button type="button" variant="ghost" role="menuitem" onClick={() => createNodeFromConnector("video")}>
             <Video className="size-4" />
             <span>视频</span>
           </Button>
+          <Button type="button" variant="ghost" role="menuitem" onClick={() => createNodeFromConnector("script")}>
+            <span>脚本</span>
+          </Button>
+        </div>
+      )}
+      {nodeInputMenu && (
+        <div
+          className="canvas-data-input-menu"
+          style={{ left: nodeInputMenu.x, top: nodeInputMenu.y }}
+          onPointerDown={(event) => event.stopPropagation()}
+          role="dialog"
+          aria-label="上游数据引用"
+        >
+          <div className="canvas-data-input-menu__header">
+            <div>
+              <strong>上游数据</strong>
+              <span>变化后不会自动重跑</span>
+            </div>
+            <button type="button" onClick={() => setNodeInputMenu(null)} aria-label="关闭上游数据面板">
+              ×
+            </button>
+          </div>
+          <div className="canvas-data-input-menu__list">
+            {nodeInputMenu.inputs.map((input) => (
+              <div className="canvas-data-input-row" key={input.edgeId}>
+                <span className={`canvas-data-input-row__type is-${input.dataType}`} aria-hidden="true" />
+                <span className="canvas-data-input-row__copy">
+                  <strong>{input.label}</strong>
+                  <small>{input.status === "current" ? "引用有效" : input.status === "missing" ? "来源已删除" : "来源已更新"}</small>
+                </span>
+                <button
+                  type="button"
+                  className="canvas-data-input-row__remove"
+                  onClick={() => removeNodeInput(input.edgeId)}
+                >
+                  移除
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {annotationAction && (
@@ -6128,12 +8077,21 @@ export function AiCanvas() {
           selection={selection}
           x={generationPanelPosition.x}
           y={generationPanelPosition.y}
+          width={generationPanelPosition.width}
           prompt={prompt}
           status={status}
           statusDetail={statusDetail}
           referenceImages={referenceImages}
-          onPromptChange={setPrompt}
+          lockedReferenceImages={imageNodeReferenceImages}
+          hasResolvedPrompt={selectedDataNodeHasTextInput}
+          dataState={selectedDataNodeState}
+          modelId={imageModel}
+          availableModels={imageModelChoices}
+          imageGenerationSettings={imageGenerationSettings}
+          onPromptChange={updateSelectedImagePrompt}
           onReferenceImagesChange={setReferenceImages}
+          onModelChange={updateSelectedImageModel}
+          onImageGenerationSettingsChange={updateSelectedImageGenerationSettings}
           onFill={fillHolder}
         />
       )}
@@ -6143,17 +8101,23 @@ export function AiCanvas() {
           selection={selection}
           x={generationPanelPosition.x}
           y={generationPanelPosition.y}
+          width={generationPanelPosition.width}
           prompt={videoPrompt}
           status={status}
           statusDetail={statusDetail}
           referenceImages={videoUploadedReferences}
           lockedReferenceImages={videoReferenceImages}
+          hasResolvedPrompt={selectedDataNodeHasTextInput}
+          dataState={selectedDataNodeState}
           videoDurationSeconds={videoDurationSeconds}
           videoResolution={videoResolution}
-          onPromptChange={setVideoPrompt}
+          modelId={videoModel}
+          availableModels={videoModelChoices}
+          onPromptChange={updateSelectedVideoPrompt}
           onReferenceImagesChange={setVideoUploadedReferences}
           onVideoDurationChange={setVideoDurationSeconds}
           onVideoResolutionChange={setVideoResolution}
+          onModelChange={updateSelectedVideoModel}
           onFill={fillVideoNode}
         />
       )}

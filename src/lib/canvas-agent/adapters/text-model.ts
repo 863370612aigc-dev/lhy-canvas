@@ -7,6 +7,7 @@ import { isUiDesignInstruction } from "../prompts/ui-spec"
 import type { SkillSnapshot } from "../skills/schema"
 
 export type TextModelCredentials = {
+  protocol?: "openai-compatible" | "anthropic" | "vertex-express"
   baseUrl?: string
   apiKey?: string
   model?: string
@@ -61,6 +62,12 @@ type ChatCompletionPayload = {
     }
   }>
   output_text?: string
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>
+    }
+  }>
+  content?: Array<{ type?: string; text?: string }>
 }
 
 const SYSTEM_PROMPT = `You are the understanding, creative direction, and execution-planning layer of ASUI Canvas Agent.
@@ -127,6 +134,50 @@ function createEndpoint(baseUrl: string) {
   }
   url.search = ""
   url.hash = ""
+  return url.toString()
+}
+
+function createVertexEndpoint(baseUrl: string, model: string) {
+  let url: URL
+  try {
+    url = new URL(baseUrl.trim())
+  } catch {
+    throw new Error("Vertex Base URL 无效")
+  }
+  const host = url.hostname.toLowerCase()
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    (host !== "aiplatform.googleapis.com" &&
+      !/^[a-z0-9-]+-aiplatform\.googleapis\.com$/.test(host))
+  ) {
+    throw new Error("Vertex Base URL 无效")
+  }
+  const normalizedModel = model
+    .replace(/^google\//, "")
+    .replace(/^publishers\/google\/models\//, "")
+  if (!normalizedModel || normalizedModel.includes("/") || normalizedModel.includes(":")) {
+    throw new Error("Vertex 模型名无效")
+  }
+  if (!/^gemini-/i.test(normalizedModel)) {
+    throw new Error("Vertex 模型名不兼容，请选择 Gemini 模型")
+  }
+  return `${url.origin}/v1/publishers/google/models/${encodeURIComponent(normalizedModel)}:generateContent`
+}
+
+function createAnthropicEndpoint(baseUrl: string) {
+  let url: URL
+  try {
+    url = new URL(baseUrl.trim())
+  } catch {
+    throw new Error("Anthropic Base URL 无效")
+  }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error("Anthropic Base URL 无效")
+  }
+  const path = url.pathname.replace(/\/$/, "")
+  url.pathname = `${path === "/v1" ? path : `${path}/v1`}/messages`
   return url.toString()
 }
 
@@ -199,7 +250,24 @@ function responseText(payload: ChatCompletionPayload) {
   if (Array.isArray(content)) {
     return content.map((part) => part.text ?? "").join("")
   }
-  return payload.output_text ?? ""
+  const vertexText = payload.candidates?.[0]?.content?.parts
+    ?.map((part) => part.text ?? "")
+    .join("")
+  const anthropicText = payload.content?.map((part) => part.text ?? "").join("")
+  return payload.output_text ?? vertexText ?? anthropicText ?? ""
+}
+
+function vertexPartFromImageUrl(url: string) {
+  const dataUrl = url.match(/^data:([^;,]+);base64,(.+)$/)
+  if (dataUrl) {
+    return {
+      inlineData: {
+        mimeType: dataUrl[1],
+        data: dataUrl[2],
+      },
+    }
+  }
+  return { fileData: { fileUri: url } }
 }
 
 function parseJsonObject(value: string) {
@@ -271,6 +339,7 @@ export function createTextModelAdapter({
       const apiKey = credentials.apiKey?.trim()
       const model = credentials.model?.trim()
       const baseUrl = credentials.baseUrl?.trim()
+      const protocol = credentials.protocol ?? "openai-compatible"
       if (!apiKey || !model || !baseUrl) {
         throw new Error("文字模型未配置完整")
       }
@@ -314,37 +383,95 @@ export function createTextModelAdapter({
               })),
             ]
           : userPayload
-        const endpoint = createEndpoint(baseUrl)
-        const supportsJsonResponseFormat = new URL(endpoint).hostname.endsWith(
+        const endpoint = protocol === "vertex-express"
+          ? createVertexEndpoint(baseUrl, model)
+          : protocol === "anthropic"
+            ? createAnthropicEndpoint(baseUrl)
+            : createEndpoint(baseUrl)
+        const supportsJsonResponseFormat = protocol === "openai-compatible" && new URL(endpoint).hostname.endsWith(
           "openrouter.ai"
         )
         const supportsTemperature = !/^gpt-5(?:[.\-]|$)/i.test(model.trim())
+        const requestBody = protocol === "vertex-express"
+          ? {
+              systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+              contents: [
+                ...(input.conversationHistory ?? []).slice(-12).map((message) => ({
+                  role: message.role === "assistant" ? "model" : "user",
+                  parts: [{ text: message.content.slice(0, 4_000) }],
+                })),
+                {
+                  role: "user",
+                  parts: [
+                    { text: userPayload },
+                    ...visualInputs.map(vertexPartFromImageUrl),
+                  ],
+                },
+              ],
+              generationConfig: { temperature: 0.2 },
+            }
+          : protocol === "anthropic"
+            ? {
+                model,
+                max_tokens: 4_096,
+                system: SYSTEM_PROMPT,
+                messages: [
+                  ...(input.conversationHistory ?? []).slice(-12).map((message) => ({
+                    role: message.role,
+                    content: message.content.slice(0, 4_000),
+                  })),
+                  {
+                    role: "user",
+                    content: visualInputs.length > 0
+                      ? [
+                          { type: "text", text: userPayload },
+                          ...visualInputs.map((url) => ({
+                            type: "image",
+                            source: url.startsWith("data:")
+                              ? (() => {
+                                  const match = url.match(/^data:([^;,]+);base64,(.+)$/)
+                                  return match
+                                    ? { type: "base64", media_type: match[1], data: match[2] }
+                                    : { type: "url", url }
+                                })()
+                              : { type: "url", url },
+                          })),
+                        ]
+                      : userPayload,
+                  },
+                ],
+              }
+            : {
+              model,
+              ...(supportsTemperature ? { temperature: 0.2 } : {}),
+              ...(supportsJsonResponseFormat
+                ? { response_format: { type: "json_object" } }
+                : {}),
+              messages: [
+                { role: "system", content: SYSTEM_PROMPT },
+                ...(input.conversationHistory ?? [])
+                  .slice(-12)
+                  .map((message) => ({
+                    role: message.role,
+                    content: message.content.slice(0, 4_000),
+                  })),
+                {
+                  role: "user",
+                  content: userContent,
+                },
+              ],
+            }
         const response = await fetchImpl(endpoint, {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
+            ...(protocol === "vertex-express"
+              ? { "x-goog-api-key": apiKey }
+              : protocol === "anthropic"
+                ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
+                : { Authorization: `Bearer ${apiKey}` }),
           },
-          body: JSON.stringify({
-            model,
-            ...(supportsTemperature ? { temperature: 0.2 } : {}),
-            ...(supportsJsonResponseFormat
-              ? { response_format: { type: "json_object" } }
-              : {}),
-            messages: [
-              { role: "system", content: SYSTEM_PROMPT },
-              ...(input.conversationHistory ?? [])
-                .slice(-12)
-                .map((message) => ({
-                  role: message.role,
-                  content: message.content.slice(0, 4_000),
-                })),
-              {
-                role: "user",
-                content: userContent,
-              },
-            ],
-          }),
+          body: JSON.stringify(requestBody),
           signal: controller.signal,
         })
         if (!response.ok) {

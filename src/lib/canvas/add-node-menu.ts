@@ -50,7 +50,7 @@ const NODE_ITEMS: readonly ItemSeed[] = [
   { id: "image", label: "图片", description: "创建生图节点", available: true },
   { id: "video", label: "视频", description: "创建生视频节点", available: true },
   { id: "audio", label: "音频", description: "语音与音效生成", available: false },
-  { id: "script", label: "脚本", description: "生成分镜脚本", available: false },
+  { id: "script", label: "脚本", description: "拆分并展开结构化分镜", available: true },
   { id: "material", label: "素材库", description: "复用本地素材与风格", available: false },
 ]
 

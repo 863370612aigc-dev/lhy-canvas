@@ -2,6 +2,7 @@
 
 import {
   type ChangeEvent,
+  type PointerEvent as ReactPointerEvent,
   createContext,
   useContext,
   useCallback,
@@ -42,6 +43,15 @@ import { BorderBeam } from "border-beam"
 
 import { EdgeBlur } from "@/components/ui/edge-blur"
 import {
+  AGENT_SIDEBAR_DEFAULT_WIDTH,
+  AGENT_SIDEBAR_MAX_WIDTH,
+  AGENT_SIDEBAR_MIN_WIDTH,
+  agentSidebarMaxWidth,
+  agentSidebarWidthFromPointer,
+  clampAgentSidebarWidth,
+  parseAgentSidebarWidth,
+} from "@/lib/canvas/agent-sidebar-layout"
+import {
   readConversationStartedAt,
   writeConversationStartedAt,
 } from "@/lib/canvas-agent/conversation-session"
@@ -67,8 +77,10 @@ import {
 
 import { CuriousAiOrb } from "./curious-ai-orb"
 import { CanvasWorkspaceEntry } from "./canvas-workspace-entry"
+import { CjkPhraseText } from "./cjk-phrase-text"
 import {
   getAgentPromptReviewState,
+  getAgentTaskProgress,
   getAgentTaskResultText,
   isAgentCapabilityIntroduction,
   isAgentTaskTerminal,
@@ -126,6 +138,7 @@ type AgentMessageContextValue = {
 
 const AgentMessageContext = createContext<AgentMessageContextValue | null>(null)
 const EXECUTION_MODE_STORAGE_KEY = "asui-canvas:agent-execution-mode"
+const AGENT_SIDEBAR_WIDTH_STORAGE_KEY = "asui-canvas:agent-sidebar-width"
 const STORYBOARD_COUNTS = [4, 6, 8, 12] as const
 const WORLD_SCENE_COUNTS = [3, 4, 5, 6] as const
 const SOCIAL_CARD_COUNTS = [2, 4, 6, 8] as const
@@ -349,7 +362,7 @@ function AgentPromptReview({
         </span>
         {!isImageTo3d && currentSizeLabel && <span>{currentSizeLabel}</span>}
       </div>
-      <div className="agent-prompt-review__content">
+      <div className="agent-prompt-review__content" lang="zh-CN">
         {compiledPrompt.outputs.map((output, index) => {
           const outputLabel =
             canAdjustSize && validDimensions
@@ -365,6 +378,10 @@ function AgentPromptReview({
                   height
                 )
               : output.prompt
+          const outputPreview =
+            outputPrompt.length > 360
+              ? `${outputPrompt.slice(0, 360).trimEnd()}…`
+              : outputPrompt
 
           return (
             <section key={output.id}>
@@ -372,7 +389,13 @@ function AgentPromptReview({
                 {promptOutputLabel(compiledPrompt, output, index)}
                 {outputLabel ? ` · ${outputLabel}` : ""}
               </strong>
-              <p>{outputPrompt}</p>
+              <p><CjkPhraseText text={outputPreview} /></p>
+              {outputPrompt.length > outputPreview.length && (
+                <details className="agent-prompt-review__details">
+                  <summary>展开完整提示词</summary>
+                  <p><CjkPhraseText text={outputPrompt} /></p>
+                </details>
+              )}
             </section>
           )
         })}
@@ -592,7 +615,7 @@ function AgentTaskBubble({
   messageKind,
 }: {
   task: AgentTask
-  messageKind?: "prompt-review" | "result"
+  messageKind?: "prompt-review" | "progress" | "result"
 }) {
   const context = useContext(AgentMessageContext)
   if (messageKind === "prompt-review") {
@@ -601,6 +624,39 @@ function AgentTaskBubble({
         task={task}
         readOnly={task.status !== "awaiting-confirmation"}
       />
+    )
+  }
+
+  if (messageKind === "progress") {
+    const progress = getAgentTaskProgress(task)
+    return (
+      <div
+        className="agent-bubble agent-bubble--assistant agent-bubble--progress"
+        data-stream-mode={progress.streamMode}
+        role="status"
+        aria-live="polite"
+      >
+        <div className="agent-progress-heading">
+          <ThinkingAnimationIcon active />
+          <strong>任务进行中</strong>
+          <span>{progress.statusLabel}</span>
+        </div>
+        <small className="agent-progress-mode">
+          状态渐进同步（非模型流式输出）
+        </small>
+        {progress.completedStages.length > 0 && (
+          <ol className="agent-progress-stages">
+            {progress.completedStages.map((stage) => (
+              <li key={stage}>{stage}</li>
+            ))}
+          </ol>
+        )}
+        {progress.activeStep && (
+          <p className="agent-progress-action">
+            当前动作：{progress.activeStep.title}
+          </p>
+        )}
+      </div>
     )
   }
 
@@ -628,7 +684,7 @@ function AgentTaskBubble({
           <p className="agent-capability-intro__footer">告诉我你的需求哟～</p>
         </div>
       ) : (
-        <p className="agent-result-copy">{resultText}</p>
+        <p className="agent-result-copy" lang="zh-CN"><CjkPhraseText text={resultText} /></p>
       )}
       <AgentClarificationChoices task={task} />
       <div className="agent-result-meta">
@@ -699,7 +755,9 @@ function ThreadMessage() {
           messageKind={
             messageId.endsWith("-assistant-review")
               ? "prompt-review"
-              : "result"
+              : messageId.endsWith("-assistant-progress")
+                ? "progress"
+                : "result"
           }
         />
       ) : (
@@ -707,7 +765,7 @@ function ThreadMessage() {
           <MessagePrimitive.Parts
             components={{
               Text: () => (
-                <MessagePartPrimitive.Text className="agent-message-text" />
+                <MessagePartPrimitive.Text className="agent-message-text" lang="zh-CN" />
               ),
             }}
           />
@@ -729,6 +787,11 @@ export function CanvasAgentShell({
   onForegroundTaskChange,
   onStartSlicing,
 }: CanvasAgentShellProps) {
+  const [sidebarWidth, setSidebarWidth] = useState(AGENT_SIDEBAR_DEFAULT_WIDTH)
+  const [sidebarMaxWidth, setSidebarMaxWidth] = useState(AGENT_SIDEBAR_MAX_WIDTH)
+  const sidebarWidthRef = useRef(AGENT_SIDEBAR_DEFAULT_WIDTH)
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false)
+  const isResizingSidebarRef = useRef(false)
   const [selectedSkillId, setSelectedSkillId] = useState("")
   const [selectedSkill, setSelectedSkill] = useState<SkillRecord>()
   const selectSkill = useCallback((skill?: SkillRecord) => {
@@ -761,6 +824,70 @@ export function CanvasAgentShell({
   })
   const [showHistory, setShowHistory] = useState(false)
   const imageImportInputRef = useRef<HTMLInputElement>(null)
+  const sidebarResizeCleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    const syncWidth = () => {
+      const restored = parseAgentSidebarWidth(
+        window.localStorage.getItem(AGENT_SIDEBAR_WIDTH_STORAGE_KEY),
+        window.innerWidth
+      )
+      sidebarWidthRef.current = restored
+      setSidebarWidth(restored)
+      setSidebarMaxWidth(agentSidebarMaxWidth(window.innerWidth))
+    }
+    syncWidth()
+    window.addEventListener("resize", syncWidth)
+    return () => window.removeEventListener("resize", syncWidth)
+  }, [])
+
+  const resizeSidebar = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    isResizingSidebarRef.current = true
+    setIsResizingSidebar(true)
+    sidebarResizeCleanupRef.current?.()
+    const move = (pointerEvent: PointerEvent) => {
+      const next = agentSidebarWidthFromPointer(pointerEvent.clientX, window.innerWidth)
+      sidebarWidthRef.current = next
+      setSidebarWidth(next)
+    }
+    const finish = () => {
+      isResizingSidebarRef.current = false
+      setIsResizingSidebar(false)
+      window.localStorage.setItem(
+        AGENT_SIDEBAR_WIDTH_STORAGE_KEY,
+        String(sidebarWidthRef.current)
+      )
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", finish)
+      window.removeEventListener("pointercancel", finish)
+      sidebarResizeCleanupRef.current = null
+    }
+    window.addEventListener("pointermove", move)
+    window.addEventListener("pointerup", finish)
+    window.addEventListener("pointercancel", finish)
+    sidebarResizeCleanupRef.current = () => {
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", finish)
+      window.removeEventListener("pointercancel", finish)
+    }
+  }
+
+  const updateSidebarWidth = (clientX: number) => {
+    const next = agentSidebarWidthFromPointer(clientX, window.innerWidth)
+    sidebarWidthRef.current = next
+    setSidebarWidth(next)
+  }
+
+  const finishSidebarResize = () => {
+    isResizingSidebarRef.current = false
+    setIsResizingSidebar(false)
+    window.localStorage.setItem(AGENT_SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidthRef.current))
+  }
+
+  useEffect(() => () => sidebarResizeCleanupRef.current?.(), [])
   const storyboardMode = isStoryboardSkillName(selectedSkill?.name)
   const coverMode = isCoverSkillName(selectedSkill?.name)
   const imageTo3dMode = isImageTo3dSkillName(selectedSkill?.name)
@@ -857,6 +984,7 @@ export function CanvasAgentShell({
         visibleTasks.flatMap((task) => [
           [`${task.id}-user`, task] as const,
           [`${task.id}-assistant-review`, task] as const,
+          [`${task.id}-assistant-progress`, task] as const,
           [`${task.id}-assistant`, task] as const,
         ])
       ),
@@ -1071,12 +1199,47 @@ export function CanvasAgentShell({
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <aside
-        className={`canvas-agent-shell${open ? " is-open" : ""}`}
+        className={`canvas-agent-shell${open ? " is-open" : ""}${isResizingSidebar ? " is-resizing" : ""}`}
+        style={{ width: open ? sidebarWidth : 0 }}
         aria-hidden={!open}
         aria-label="画布 Agent"
         inert={!open}
         onPointerDown={(event) => event.stopPropagation()}
       >
+        <div
+          className="canvas-agent-resize-handle"
+          role="separator"
+          aria-label="调整 Agent 侧栏宽度"
+          aria-orientation="vertical"
+          aria-valuemin={AGENT_SIDEBAR_MIN_WIDTH}
+          aria-valuemax={sidebarMaxWidth}
+          aria-valuenow={sidebarWidth}
+          tabIndex={open ? 0 : -1}
+          onPointerDown={resizeSidebar}
+          onPointerMove={(event) => {
+            if (!isResizingSidebarRef.current) return
+            updateSidebarWidth(event.clientX)
+          }}
+          onPointerUp={finishSidebarResize}
+          onPointerCancel={finishSidebarResize}
+          onKeyDown={(event) => {
+            const delta = event.shiftKey ? 40 : 12
+            if (event.key === "ArrowLeft") {
+              event.preventDefault()
+              const next = clampAgentSidebarWidth(sidebarWidthRef.current + delta, window.innerWidth)
+              sidebarWidthRef.current = next
+              setSidebarWidth(next)
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault()
+              const next = clampAgentSidebarWidth(sidebarWidthRef.current - delta, window.innerWidth)
+              sidebarWidthRef.current = next
+              setSidebarWidth(next)
+            }
+          }}
+          onBlur={finishSidebarResize}
+        >
+          <span aria-hidden="true" />
+        </div>
         <header className="canvas-agent-header">
           <div className="canvas-agent-heading">
             <h2>{showHistory ? "历史对话" : "新对话"}</h2>
@@ -1094,11 +1257,11 @@ export function CanvasAgentShell({
             >
               <HugeiconsIcon icon={Clock01Icon} size={19} strokeWidth={1.7} />
             </button>
-            <button type="button" className="canvas-agent-icon-button" onClick={onClose} aria-label="关闭画布 Agent" title="收起侧栏">
-              <HugeiconsIcon icon={SidebarRight01Icon} size={19} strokeWidth={1.7} />
-            </button>
             <button type="button" className="canvas-agent-icon-button" onClick={openApiSettings} aria-label="Agent 设置" title="API 设置">
               <HugeiconsIcon icon={Settings01Icon} size={19} strokeWidth={1.7} />
+            </button>
+            <button type="button" className="canvas-agent-icon-button" onClick={onClose} aria-label="关闭画布 Agent" title="收起侧栏">
+              <HugeiconsIcon icon={SidebarRight01Icon} size={19} strokeWidth={1.7} />
             </button>
           </div>
         </header>

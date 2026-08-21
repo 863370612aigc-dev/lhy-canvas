@@ -1,0 +1,233 @@
+# LHY Canvas Design System
+
+## 1. Atmosphere & Identity
+
+LHY Canvas is a quiet, dark production desk: the canvas owns the visual field, while controls appear only where the current action needs them. The signature is a continuous luminous data flow between calm graphite nodes, paired with low-chrome, bottom-docked prompt composers. The supplied LibTV captures are the interaction reference for node anatomy, connector behavior, workflow presets, prompt expansion, and the right-side conversation rail; LHY's lime accent remains the product identity.
+
+## 2. Color
+
+| Role | Token | Value | Usage |
+|---|---|---:|---|
+| Canvas | `--background` | `#101012` | Main infinite-canvas field |
+| Surface | `--card` | `#202027` | Node and panel surface |
+| Surface/elevated | `--popover` | `#202027` | Menus and dialogs |
+| Surface/quiet | `--muted` | `#25252b` | Secondary controls |
+| Surface/active | `--accent` | `#303038` | Hover and selected neutral state |
+| Text/primary | `--foreground` | `#f4f4f5` | Primary copy |
+| Text/secondary | `--muted-foreground` | `#a1a1aa` | Hints and metadata |
+| Border/default | `--border` | `#393842` | Structural boundaries |
+| Accent/LHY | `--primary` | `#a3fe44` | Primary action and video flow |
+| Accent/text flow | `--flow-text` | `#c797ff` | Text connections |
+| Accent/image flow | `--flow-image` | `#72c7ff` | Image connections |
+| Accent/video flow | `--flow-video` | `#a3fe44` | Video connections |
+| Accent/audio flow | `--flow-audio` | `#ffd166` | Audio connections |
+| Accent/storyboard flow | `--flow-storyboard` | `#ff8fb3` | Storyboard connections |
+| Accent/material flow | `--flow-material` | `#79e0cf` | Material/3D connections |
+| Accent/stale | `--flow-stale` | `#e89a52` | Stale connections |
+| Accent/missing | `--flow-missing` | `var(--destructive)` | Missing-source connections and ports |
+| Status/error | `--destructive` | `#ff6b6b` | Blocking errors |
+
+Rules:
+
+- Accent colors communicate capability, state, direction, or focus; they are not decorative fills.
+- New UI code references semantic variables. Existing raw color values are accepted legacy debt and are not expanded by this pass.
+- Flow glow is translucent and continuous; no segmented “marching ants” appearance.
+
+## 3. Typography
+
+| Level | Size | Weight | Line height | Usage |
+|---|---:|---:|---:|---|
+| Panel title | 16px | 600 | 20px | Agent and dialog headings |
+| Node title | 14px | 600 | 20px | Node identity |
+| Body | 14px | 400 | 22px | Prompt and generated content |
+| Control | 12px | 500 | 16px | Menus, model options, actions |
+| Caption | 11px | 500 | 15px | Secondary node metadata |
+
+- Primary stack: Geist Sans/system sans; mono is reserved for model IDs and machine-readable metadata.
+- Chinese uses natural semantic wrapping; controls do not split two- to four-character action labels.
+- Text entry never renders below 14px in the expanded editor.
+
+## 4. Spacing & Layout
+
+Base unit: 4px. Existing tokens map to 4, 8, 12, 16, 20, 24, 32, and 40px steps.
+
+| Geometry role | Token | Value |
+|---|---|---:|
+| Node radius | `--canvas-radius-node` | 18px |
+| Pointer hit target | `--canvas-hit-target` | 34px |
+| Visible connector port | `--canvas-port-size` | 18px |
+| Narrow Agent inset | `--canvas-agent-inset` | 12px |
+| Expanded editor width | `--canvas-editor-max-width` | 880px |
+| Expanded editor height | `--canvas-editor-max-height` | 620px |
+| Spacing scale | `--canvas-space-*` | 4px base, named half/quarter steps |
+| Typography scale | `--canvas-font-*` | 10/11/12/14/16px |
+| Motion scale | `--canvas-motion-*` | 120/140/160/1800/2400ms |
+| Control sizes | `--canvas-control-*` | 18/24/26/30/34/44px |
+| Desktop chrome row | `--canvas-chrome-row` | 40px |
+| Desktop chrome control | `--canvas-chrome-control` | 32px |
+| Media viewport overlay layer | `--canvas-media-overlay-z-index` | 40; above flow links, below ports and menus |
+| Project mark | `--canvas-project-logo-size` | 22px |
+| Project header width cap | `--canvas-project-header-max-width` | 260px |
+| Docked composer scale floor | `generationPanelScaleForZoom()` | 0.42 |
+| Docked composer resize bounds | `--canvas-generation-panel-*` | 320-640px wide, 148-520px high |
+| Agent rail edge radius | `--canvas-agent-radius` | 0px |
+| Surface colors | `--canvas-node-*` | semantic color-mix tokens |
+| Flow colors | `--flow-*`, `--canvas-flow-*` | typed link states |
+| Elevation | `--canvas-*-shadow` | port, editor, menu, edge |
+| Provider surface | `--provider-*` | dark select, secret status, provider preset rows |
+| Generation options | `--generation-option-*` | quality, resolution, ratio, count controls |
+
+Canvas-world node dimensions and tldraw placement distances remain typed constants in TypeScript because they participate in geometry calculations; DOM surface geometry uses the CSS tokens above.
+
+- The app shell is bounded by `100dvh`; the canvas remains the flexible main region.
+- Canvas camera zoom changes canvas-world content. Global viewport controls stay readable at a compact fixed size, while node-bound media chrome follows the exact camera zoom so image/video headers remain proportional to their frames. A node-attached composer follows camera zoom with a 0.42 usability floor so it remains operable at extreme zoom-out.
+- The Agent rail is the fixed right region. It is resizable from its left edge, with a 360px minimum and a viewport-aware maximum. The rail, not the document, owns its vertical scroll.
+- Agent collapse is the rightmost header action. API configuration sits immediately before it.
+- Node generation composers are docked below their node. They never switch above the node based on available viewport space.
+- The expanded prompt editor is a centered overlay that remains inside the viewport and owns its own scroll.
+- At narrow viewports, the Agent rail overlays the canvas instead of shrinking primary content below a usable width.
+
+## 5. Components
+
+### Resizable Agent rail
+
+- **Structure**: resize handle / header / scroll body / fixed composer.
+- **States**: closed, open, resizing, minimum, maximum, narrow viewport.
+- **Accessibility**: separator has a keyboard-operable range; collapse and API buttons have explicit labels.
+- **Motion**: 200ms transform/opacity for open-close; no width transition while actively resizing.
+- **Layout**: fixed-sidenav-shell; rail body is the only scroll owner. The rail is flush with the top, right, and bottom viewport edges, uses square corners, and exposes one continuous left divider as its resize affordance.
+
+### Node card
+
+- **Structure**: compact identity header, content/preview body, optional suggestion actions, docked composer.
+- **Variants**: text, image, video, script.
+- **States**: empty, editing, selected, generating, stale, error.
+- **Accessibility**: editable regions are keyboard reachable; drag handle is separate from controls.
+- **Motion**: selected/focus states use color and opacity, not layout shifts.
+- **Media chrome**: image/video headers render in the app-root viewport overlay from current viewport bounds and scale by the current camera zoom; at 25% zoom the header, type, icon, and status occupy the same proportion of the media frame as at 100%. The overlay and passive header are pointer-transparent so the underlying tldraw frame owns selection and drag. It uses `--canvas-media-overlay-z-index` between flow links and ports/menus. Native media content, empty-state grid, and GenerationPanel remain in their existing frame/root layers.
+- **Unified resize**: text, image, video, and script nodes share `CanvasNodeResizeHandle` and the pure `resizeCanvasNodeSize()` rule. Minimum canvas-world sizes are text `160×130`, image `240×180`, video `320×180`, and script `360×320`; screen pointer deltas are converted through the current canvas zoom and rounded before updating the frame `w/h`. Pointer drag captures and filters the initiating `pointerId`, so a second touch cannot move or terminate the active resize.
+
+### Shared node primitives
+
+- **Kinds**: `CanvasNodeKind` is the closed set `text | image | video | script`.
+- **Status**: `CanvasNodeStatus` is readonly `{ label: string; tone: neutral | connected | stale | error }`. The rendered status keeps `role="status"`, an accessible label, and the matching tone.
+- **Shell**: `CanvasNodeShell` owns the section, node-kind data attribute, and header/body/footer slots. `CanvasNodeHeader` owns the drag handle, identity, optional status, and actions.
+- **Interaction boundary**: pointer and keyboard events from `button`, `input`, `textarea`, `select`, or `[data-canvas-node-interactive]` stop before reaching the canvas; non-interactive header space remains draggable.
+
+### Text node starter
+
+- **Structure**: simple document mark, “自己编写内容 / 文生视频 / 图片反推提示词” actions, no duplicate input/output form labels.
+- **Transitions**: “自己编写内容” opens the editable document state; workflow actions create and connect the required nodes immediately.
+
+### Text document states
+
+- **Starter**: three action entries plus the only model selector in the text-node flow.
+- **Inline editor**: choosing “自己编写内容” replaces the starter body with a node-local textarea immediately; users type in place without an intermediate click. It has no native resize affordance and no repeated model selector.
+- **Node resize**: the writing state exposes a visible lower-right handle that resizes the tldraw shape bounds, keeping links and persisted `w/h` synchronized; pointer drag and arrow keys share the same size calculation.
+- **Expanded editor**: the top-right expand action or a double-click opens a viewport-filling document editor with a compact formatting bar. Closing always returns focus to the node-local textarea.
+- **Focus**: the expand action and double-click share one state transition; closing the expanded editor returns to the inline editor and restores focus.
+
+### Agent progress and canvas writeback
+
+- **Conversation progress**: interpretation, planning, execution, writeback, and completion are distinct visible stages. Partial state is surfaced as structured progress rather than one late wall of prose.
+- **Streaming honesty**: real provider deltas may stream when available. If the backend only exposes a completed message, the UI may progressively reveal the already-complete message but must label the task complete and must not imply the model is still generating.
+- **Canvas organization**: Agent prompt/spec nodes have a bounded working height and an internal scroll/expand path. Generated results preserve execution order and are grouped beside their source instead of producing unbounded vertical text walls.
+- **Action reliability**: every Agent header/composer action has one event boundary and visible pressed/loading/success feedback.
+
+### Provider configuration
+
+- **Protocols**: OpenAI-compatible (OpenAI, DeepSeek, Volcano Ark and compatible gateways), Anthropic Messages, and Google Vertex Express.
+- **Secret field**: while typing, users can reveal or hide the current draft; after server handoff, the draft is cleared and replaced by an explicit masked “已安全保管” state, never a blank field that looks unconfigured.
+- **Model field**: every protocol supplies current recommended model IDs while preserving manual entry for provider-specific models.
+- **Save state**: saving keeps the dialog open, replaces the action with a checked “保存成功” state, and allows model discovery immediately afterward.
+- **Unified model directory**: text, image, and video model entries are provider-labelled. Confirmation means “capability classification reviewed”; it does not silently switch the active model. Choosing a model in a node selects that model explicitly.
+- **Connections**: Google, Volcano Ark, MiniMax, Alibaba Model Studio, Kling, and compatible gateways are separate credential profiles. A single credential can expose multiple models only when the selected gateway actually aggregates them.
+- **Layering**: the modal scrim and surface always sit above canvas nodes, ports, selection chrome, and floating panels.
+
+### Image generation options
+
+- **Structure**: quality tier, output resolution, common aspect ratios, output count, and node-local model selector.
+- **Ratios**: 1:1, 1:2, 2:1, 9:16, 16:9, 3:4, 4:3, 3:2, 2:3, 5:4, 4:5, 21:9, and 9:21.
+- **Behavior**: selecting a ratio updates the canvas target size; resolution selects the long-edge pixel budget; count remains bounded by provider support.
+- **Layout**: options open upward from the docked composer while the composer itself remains below the image node.
+
+### Project header
+
+- **Structure**: LHY mark, editable project name, and canvas selector in one compact top-left control.
+- **Rename**: single-clicking or double-clicking the project name enters inline edit; Enter commits, Escape cancels, and blank values fall back to “未命名项目”.
+- **Persistence**: project and canvas labels belong to canvas document metadata so reload/backup preserve names.
+- **Density**: desktop chrome is content-sized rather than reserving a fixed 20rem width; long project names truncate inside the declared width cap.
+
+### Docked prompt composer
+
+- **Structure**: optional references, prompt area, model/options row, primary send action, top-right expand control.
+- **States**: idle, focused, expanded, submitting, error, disabled.
+- **Accessibility**: expand control has `aria-label`; Escape closes expanded mode; focus returns to the source textarea.
+- **Layout**: always below the owning node.
+- **Viewport bound**: desktop width is capped by both an absolute token and a fraction of the available canvas. Browser zoom must never turn it into a page-dominating surface.
+
+### Connector port
+
+- **Structure**: invisible generous hit target around a restrained circular visual port; no visible “输入/输出” text.
+- **States**: idle, nearby-pointer attraction, dragging, compatible target, incompatible target, connected.
+- **Accessibility**: keyboard/click menu remains available as a fallback to pointer drag.
+- **Motion**: the visual port may translate a few pixels toward the pointer while the hit target remains stable.
+
+### Flow link
+
+- **Structure**: carrier path, broad blurred aura, and one filled comet shape with subtly pointed head and tail. The moving highlight and carrier have no terminal circles or round dash dots.
+- **States**: fresh, stale, missing; text/image/video/audio/storyboard/material color variants.
+- **Color**: text, image, video, audio, storyboard, and material each keep one semantic color across links and ports; stale overrides with amber, missing overrides with error red, and selection increases glow/weight without changing the data-type identity.
+- **Motion**: one filled, double-tapered comet travels source-to-target with linear timing; reduced-motion keeps a static glow.
+- **Transfer**: fresh consumes the recorded upstream revision, stale reruns with the latest upstream value then refreshes consumed revisions, and missing blocks generation until the broken reference is reconnected or removed.
+
+### Add-node menu
+
+- **Structure**: compact popover grouped by available node kinds.
+- **States**: open at release point, keyboard focus, disabled planned items.
+- **Accessibility**: menu semantics, arrow navigation, Escape close, focus lands on first available action.
+
+### Workflow preset
+
+- **Text-to-video**: text source connected to a video node with a docked video composer.
+- **Image-to-prompt**: image source connected to a text node prepared for visual reverse prompting.
+- **Placement**: new nodes avoid overlap and appear in the user's working direction.
+
+## 6. Motion & Interaction
+
+| Type | Duration | Easing | Usage |
+|---|---:|---|---|
+| Micro | 120-160ms | ease-out | Button and connector feedback |
+| Standard | 200-260ms | ease-in-out | Menu, editor, rail open/close |
+| Flow | 1600-2200ms | linear | Directional connection highlight |
+
+- Animate transform, opacity, and filter only for continuous effects.
+- Browser page zoom shortcuts (`Ctrl/Cmd` + wheel, `+`, `-`, `0`) are intercepted while the app is active; the same wheel event remains available to the canvas zoom controller.
+- Pointer attraction is subtle and bounded; it must improve acquisition rather than move the target away.
+- `prefers-reduced-motion` disables travelling highlights and attraction, leaving clear static ports and link glow.
+
+## 7. Depth & Surface
+
+Strategy: mixed tonal-shift plus restrained borders.
+
+- Canvas, node, panel, and popover are separated primarily by tonal steps.
+- Borders define interactive boundaries; shadows are reserved for menus, overlays, and the Agent rail.
+- Link glow uses layered SVG strokes and blur filters, not repeated dashed segments.
+
+## 8. Accessibility Constraints & Accepted Debt
+
+Constraints:
+
+- Target WCAG 2.2 AA for controls and readable text.
+- Every button and field has a visible focus state and an accessible name.
+- Pointer connector hit areas are at least 32px; primary controls target 40px where the canvas allows it.
+- Keyboard users can create links through the existing selection/menu fallback.
+- Reduced-motion is respected.
+
+Accepted debt:
+
+| Item | Location | Why accepted | Owner / Exit |
+|---|---|---|---|
+| Existing global CSS contains undeclared raw colors and spacing | `src/app/globals.css` | Pre-existing surface is large; this pass must remain behavior-focused and preserve user work | Consolidate during a dedicated token migration |
+| Pixel identity with LibTV is not the goal | Entire app | Reference images define interaction anatomy, not copied brand assets or exact chrome | Re-evaluate only if the user requests a full visual clone |
+| Live Google Vertex call cannot be proven without user-owned credentials | Provider configuration | Secrets are not requested or inspected by Codex | User runs the explicit connection check locally |

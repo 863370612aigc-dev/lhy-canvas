@@ -1,44 +1,61 @@
 import { readFile } from "node:fs/promises"
 import { extname, join } from "node:path"
 import sharp from "sharp"
+import { z } from "zod"
 
 import { readCanvasAssetUrl } from "../../../../lib/canvas/asset-storage"
 import type { ImageVersion } from "@/lib/canvas/types"
 
 import { normalizeImageModelName } from "../../../../lib/canvas/api-config"
+import { resolveProviderConfig } from "../../../../lib/server/provider-config"
+import { validateJsonSameOriginWrite } from "../../../../lib/server/request-security"
 
-type GenerateImageRequest = {
-  baseUrl?: string
-  apiKey?: string
-  model?: string
-  prompt?: string
-  feedback?: string
-  feedbackItems?: Array<{
-    label?: string
-    text?: string
-    taskType?: "color edit" | "text replacement" | "object replacement" | "localized edit"
-    targetHint?: string
-    bounds?: {
-      x: number
-      y: number
-      w: number
-      h: number
-    }
-  }>
-  parentVersionId?: string
-  sourceImageSrc?: string
-  referenceImageSrcs?: string[]
-  referenceAssets?: Array<{
-    src?: string
-    name?: string
-    mediaType?: "image" | "video"
-    mimeType?: string
-  }>
-  width?: number
-  height?: number
-}
+const publicImageSourceSchema = z.string().max(20_000_000)
+const imageBoundsSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  w: z.number().finite(),
+  h: z.number().finite(),
+}).strict()
+const feedbackItemSchema = z.object({
+  label: z.string().max(512).optional(),
+  text: z.string().max(50_000).optional(),
+  taskType: z.enum(["color edit", "text replacement", "object replacement", "localized edit"]).optional(),
+  targetHint: z.string().max(2_048).optional(),
+  bounds: imageBoundsSchema.optional(),
+}).strict()
+const referenceAssetSchema = z.object({
+  src: publicImageSourceSchema.optional(),
+  name: z.string().max(512).optional(),
+  mediaType: z.enum(["image", "video"]).optional(),
+  mimeType: z.string().max(256).optional(),
+}).strict()
+const generateImageRequestSchema = z.object({
+  model: z.string().trim().min(1).max(512).optional(),
+  prompt: z.string().max(50_000).optional(),
+  feedback: z.string().max(50_000).optional(),
+  feedbackItems: z.array(feedbackItemSchema).max(100).optional(),
+  parentVersionId: z.string().max(512).optional(),
+  sourceImageSrc: publicImageSourceSchema.optional(),
+  referenceImageSrcs: z.array(publicImageSourceSchema).max(20).optional(),
+  referenceAssets: z.array(referenceAssetSchema).max(20).optional(),
+  width: z.number().finite().int().positive().max(16_384).optional(),
+  height: z.number().finite().int().positive().max(16_384).optional(),
+  quality: z.enum(["low", "standard", "high"]).optional(),
+}).strict()
+
+type GenerateImageRequest = z.infer<typeof generateImageRequestSchema>
 
 type OpenAIImageResponse = {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{
+        inlineData?: { mimeType?: string; data?: string }
+        inline_data?: { mime_type?: string; data?: string }
+        text?: string
+      }>
+    }
+  }>
   data?: Array<{
     b64_json?: string
     result?: string
@@ -80,7 +97,7 @@ type OpenAIImageResponse = {
   object?: string
 }
 
-type ImageProvider = "openai-compatible" | "openrouter"
+type ImageProvider = "openai-compatible" | "openrouter" | "vertex-express"
 
 const normalizeBaseUrl = (baseUrl: string) => baseUrl.replace(/\/+$/, "")
 const truncate = (value: string, length = 500) => (value.length > length ? `${value.slice(0, length)}…` : value)
@@ -131,6 +148,18 @@ function imageEndpointFor(baseUrl: string) {
     provider: "openrouter" as ImageProvider,
     targetUrl: `${apiBase}/images`,
   }
+}
+
+function vertexImageEndpoint(baseUrl: string, model: string) {
+  const url = parseBaseUrl(baseUrl)
+  if (!url) return null
+  const normalizedModel = model
+    .replace(/^google\//, "")
+    .replace(/^publishers\/google\/models\//, "")
+  if (!normalizedModel || normalizedModel.includes("/") || normalizedModel.includes(":")) {
+    return null
+  }
+  return `${url.origin}/v1/publishers/google/models/${encodeURIComponent(normalizedModel)}:generateContent`
 }
 
 const asDataUrl = (value?: string | null) => {
@@ -394,6 +423,23 @@ function normalizeReferenceAssets(body: GenerateImageRequest) {
 }
 
 function extractImageResult(payload: OpenAIImageResponse) {
+  for (const candidate of payload.candidates ?? []) {
+    for (const part of candidate.content?.parts ?? []) {
+      const inlineData = part.inlineData
+      const legacyInlineData = part.inline_data
+      const data = inlineData?.data ?? legacyInlineData?.data
+      const mimeType = inlineData?.mimeType ?? legacyInlineData?.mime_type ?? "image/png"
+      if (data) {
+        return {
+          src: `data:${mimeType};base64,${data}`,
+          revisedPrompt: candidate.content?.parts
+            ?.map((candidatePart) => candidatePart.text ?? "")
+            .join("") || undefined,
+        }
+      }
+    }
+  }
+
   const image = payload.data?.[0]
   const dataImage =
     asDataUrl(image?.b64_json ? `data:image/png;base64,${image.b64_json}` : null) ??
@@ -510,7 +556,7 @@ function diagnosticMessage({
   rawText: string
   payload: unknown
 }) {
-  const bodyHint = rawText.trim() ? `返回片段：${truncate(rawText.trim())}` : "返回体为空"
+  const bodyHint = rawText.trim() ? "返回体已省略" : "返回体为空"
   return `已请求模型接口 ${targetUrl}，HTTP ${status}，content-type: ${contentType || "未知"}；${bodyHint}；${summarizePayloadShape(payload)}`
 }
 
@@ -554,7 +600,7 @@ function friendlyUpstreamError(message?: string, fallback?: string) {
       .join(" ")
   }
 
-  return message
+  return fallback ?? "图片生成接口请求失败"
 }
 
 function debugPromptSummary({
@@ -617,6 +663,7 @@ function bodyForProvider({
   height,
   sourceImageSrc,
   referenceImageSrcs,
+  quality,
 }: {
   provider: ImageProvider
   model: string
@@ -625,6 +672,7 @@ function bodyForProvider({
   height: number
   sourceImageSrc?: string | null
   referenceImageSrcs?: string[]
+  quality?: "low" | "standard" | "high"
 }) {
   const requiresTransparentBackground =
     /真实\s*RGBA\s*透明通道|true\s+alpha|transparent\s+(?:png|background)/i.test(
@@ -639,6 +687,37 @@ function bodyForProvider({
         url: src,
       },
     }))
+
+  if (provider === "vertex-express") {
+    const imageParts = [sourceImageSrc, ...(referenceImageSrcs ?? [])]
+      .filter((src): src is string => Boolean(src))
+      .slice(0, 20)
+      .map((src) => {
+        const dataUrl = src.match(/^data:([^;,]+);base64,([\s\S]+)$/)
+        if (dataUrl) {
+          return { inlineData: { mimeType: dataUrl[1], data: dataUrl[2] } }
+        }
+        const mimeType = /\.png(?:$|[?#])/i.test(src)
+          ? "image/png"
+          : /\.webp(?:$|[?#])/i.test(src)
+            ? "image/webp"
+            : "image/jpeg"
+        return { fileData: { mimeType, fileUri: src } }
+      })
+    return {
+      contents: [{
+        role: "user",
+        parts: [{ text: composedPrompt }, ...imageParts],
+      }],
+      generationConfig: {
+        responseModalities: ["TEXT", "IMAGE"],
+        imageConfig: {
+          aspectRatio: nearestOpenRouterAspectRatio(width, height),
+          imageSize: Math.max(width, height) >= 3500 ? "4K" : Math.max(width, height) >= 1536 ? "2K" : "1K",
+        },
+      },
+    }
+  }
 
   if (provider === "openrouter") {
     if (supportsExplicitPixelSize(model)) {
@@ -690,6 +769,7 @@ function bodyForProvider({
     prompt: composedPrompt,
     n: 1,
     size: openAiCompatibleSizeFor(model, width, height),
+    ...(quality ? { quality: quality === "standard" ? "medium" : quality } : {}),
     ...(requiresTransparentBackground
       ? { background: "transparent", output_format: "png" }
       : {}),
@@ -767,6 +847,7 @@ async function requestImageGeneration({
   height,
   sourceImageSrc,
   referenceImageSrcs,
+  quality,
 }: {
   targetUrl: string
   apiKey: string
@@ -777,15 +858,18 @@ async function requestImageGeneration({
   height: number
   sourceImageSrc?: string | null
   referenceImageSrcs?: string[]
+  quality?: "low" | "standard" | "high"
 }) {
   const upstream = await fetch(targetUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
+      ...(provider === "vertex-express"
+        ? { "x-goog-api-key": apiKey }
+        : { Authorization: `Bearer ${apiKey}` }),
     },
     body: JSON.stringify(
-      bodyForProvider({ provider, model, composedPrompt, width, height, sourceImageSrc, referenceImageSrcs })
+      bodyForProvider({ provider, model, composedPrompt, width, height, sourceImageSrc, referenceImageSrcs, quality })
     ),
   })
   const rawText = await upstream.text()
@@ -809,11 +893,27 @@ async function requestImageGeneration({
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json()) as GenerateImageRequest
-  const baseUrl = body.baseUrl?.trim()
-  const apiKey = body.apiKey?.trim()
-  const model = normalizeImageModelName(body.model ?? "") || "gpt-image-1"
-  const prompt = body.prompt?.trim() || "生成一张图片"
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+  let raw: unknown
+  try {
+    raw = await request.json()
+  } catch {
+    return Response.json({ error: "请求格式不正确" }, { status: 400 })
+  }
+  const parsed = generateImageRequestSchema.safeParse(raw)
+  if (!parsed.success) {
+    return Response.json({ error: "图片生成参数不正确" }, { status: 400 })
+  }
+  const body = parsed.data
+  const serverConfig = resolveProviderConfig("image")
+  const baseUrl = serverConfig?.baseUrl
+  const apiKey = serverConfig?.secret
+  const model = normalizeImageModelName(body.model ?? serverConfig?.model ?? "") || "gpt-image-1"
+  const prompt = body.prompt?.trim()
+  if (!prompt) {
+    return Response.json({ error: "生成提示词不能为空" }, { status: 400 })
+  }
   const width = Math.max(1, Math.round(body.width ?? 1024))
   const height = Math.max(1, Math.round(body.height ?? 1024))
 
@@ -821,7 +921,21 @@ export async function POST(request: Request) {
     return Response.json({ error: "缺少 Base URL 或 API Key" }, { status: 400 })
   }
 
-  const endpoint = imageEndpointFor(baseUrl)
+  if (serverConfig?.protocol === "vertex-express" && /^imagen-/i.test(model)) {
+    return Response.json(
+      {
+        error: "Vertex Express 当前仅支持 Gemini 图片模型；Imagen 需要标准 Vertex 项目/区域认证。",
+      },
+      { status: 400 }
+    )
+  }
+
+  const endpoint = serverConfig?.protocol === "vertex-express"
+    ? (() => {
+        const targetUrl = vertexImageEndpoint(baseUrl, model)
+        return targetUrl ? { provider: "vertex-express" as const, targetUrl } : null
+      })()
+    : imageEndpointFor(baseUrl)
   if (!endpoint) {
     return Response.json({ error: "Base URL 必须是 http/https 地址，不能填写 API Key" }, { status: 400 })
   }
@@ -833,7 +947,7 @@ export async function POST(request: Request) {
   let sourceImageSrc: string | null = null
   let referenceImageSrcs: string[] = []
   try {
-    if (provider === "openrouter") {
+    if (provider === "openrouter" || provider === "vertex-express") {
       sourceImageSrc = await sourceImageToModelUrl(body.sourceImageSrc)
       referenceImageSrcs = (
         await Promise.all(
@@ -872,6 +986,7 @@ export async function POST(request: Request) {
       height,
       sourceImageSrc,
       referenceImageSrcs,
+      quality: body.quality,
     })
   } catch (error) {
     const detail = error instanceof Error ? error.message : ""
@@ -896,7 +1011,6 @@ export async function POST(request: Request) {
     console.warn("[asui-image-generate] upstream rejected", {
       ...debug,
       status: result.upstream.status,
-      error: result.payload.error?.message,
     })
 
     return Response.json(

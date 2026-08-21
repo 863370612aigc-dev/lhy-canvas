@@ -1,7 +1,9 @@
 import {
   CanvasAssetError,
   downloadAndPersistCanvasAsset,
+  persistCanvasAsset,
 } from "../canvas/asset-storage"
+import { maxCanvasAssetBytes } from "../canvas/asset-storage-validation"
 
 import type { VideoGenerationResult } from "./types"
 
@@ -19,11 +21,28 @@ export async function persistVideoGenerationResult(
   options: PersistVideoResultOptions = {}
 ): Promise<VideoGenerationResult> {
   if (result.src.startsWith("/canvas-assets/")) return result
-  if (!/^https?:\/\//i.test(result.src)) {
+  const dataVideo = /^data:(video\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i.exec(result.src)
+  if (!dataVideo && !/^https?:\/\//i.test(result.src)) {
     throw new Error("视频生成完成，但返回了无法保存的视频地址")
   }
 
   try {
+    if (dataVideo) {
+      const base64 = dataVideo[2].replace(/\s+/g, "")
+      if (Math.floor(base64.length * 3 / 4) > maxCanvasAssetBytes("video", options.maxBytes)) {
+        throw new CanvasAssetError("media-too-large", "媒体文件超过大小限制", 413)
+      }
+      const asset = await persistCanvasAsset({
+        bytes: Buffer.from(base64, "base64"),
+        kind: "video",
+        mimeType: dataVideo[1],
+      }, {
+        dataRoot: options.dataRoot ?? options.root,
+        maxBytes: options.maxBytes,
+        repositoryRoot: options.repositoryRoot,
+      })
+      return { ...result, src: asset.url }
+    }
     const asset = await downloadAndPersistCanvasAsset(result.src, "video", {
       dataRoot: options.dataRoot ?? options.root,
       fetchImpl: options.fetchImpl,

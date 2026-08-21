@@ -26,12 +26,28 @@ function Get-StringHash([string]$value) {
   }
 }
 
+function Get-FileSha256([string]$path) {
+  $algorithm = [System.Security.Cryptography.SHA256]::Create()
+  $stream = $null
+  try {
+    $resolvedPath = (Resolve-Path -LiteralPath $path -ErrorAction Stop).Path
+    $stream = [System.IO.File]::OpenRead($resolvedPath)
+    return ([System.BitConverter]::ToString($algorithm.ComputeHash($stream))).Replace("-", "")
+  }
+  finally {
+    if ($null -ne $stream) { $stream.Dispose() }
+    $algorithm.Dispose()
+  }
+}
+
 function Get-SourceFingerprint {
   $targets = @(
     (Join-Path $projectRoot "src"),
     (Join-Path $projectRoot "public"),
+    (Join-Path $projectRoot "scripts"),
     (Join-Path $projectRoot "package.json"),
-    (Join-Path $projectRoot "package-lock.json"),
+    (Join-Path $projectRoot "pnpm-lock.yaml"),
+    (Join-Path $projectRoot "pnpm-workspace.yaml"),
     (Join-Path $projectRoot "next.config.ts"),
     (Join-Path $projectRoot "tsconfig.json"),
     (Join-Path $projectRoot "postcss.config.mjs")
@@ -54,29 +70,53 @@ function Get-SourceFingerprint {
   return Get-StringHash (($entries | Sort-Object) -join "`n")
 }
 
-function Test-LhyCanvasEndpoint {
+function Test-LhyCanvasEndpoint([string]$nodePath) {
+  $healthScript = Join-Path $projectRoot "scripts\lhy-canvas-health.mjs"
+  & $nodePath $healthScript "--url" $url "--quiet"
+  return $LASTEXITCODE -eq 0
+}
+
+function Test-LhyCanvasOwnedProcess([int]$processId) {
   try {
-    $response = Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 2
-    return $response.StatusCode -eq 200 -and $response.Content -match "LHY Canvas"
+    $process = Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction Stop
+    $commandLine = [string]$process.CommandLine
+    return $commandLine.IndexOf($projectRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+      ($commandLine -match "(?i)next|npm|pnpm")
   }
   catch {
     return $false
   }
 }
 
-function Open-LhyCanvasWhenReady {
+function Stop-StaleLhyCanvasService([int]$processId) {
+  if (-not (Test-LhyCanvasOwnedProcess $processId)) {
+    throw "Port $port is occupied by a process that is not owned by this LHY Canvas workspace."
+  }
+
+  Write-LhyStatus "Stopping the outdated local service..."
+  Stop-Process -Id $processId -Force -ErrorAction Stop
+  for ($attempt = 0; $attempt -lt 40; $attempt++) {
+    $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+    if (-not $listener) { return }
+    Start-Sleep -Milliseconds 250
+  }
+  throw "The outdated service did not release port $port."
+}
+
+function Open-LhyCanvasWhenReady([string]$nodePath) {
   if ($NoBrowser) { return }
 
+  $healthScript = (Join-Path $projectRoot "scripts\lhy-canvas-health.mjs").Replace("'", "''")
+  $safeNodePath = $nodePath.Replace("'", "''")
   $browserCommand = @"
 `$targetUrl = '$url'
 for (`$attempt = 0; `$attempt -lt 90; `$attempt++) {
-  try {
-    `$response = Invoke-WebRequest -UseBasicParsing -Uri `$targetUrl -TimeoutSec 1
-    if (`$response.StatusCode -eq 200) {
-      Start-Process `$targetUrl
-      exit 0
-    }
-  } catch {}
+  & '$safeNodePath' '$healthScript' '--url' `$targetUrl '--quiet'
+  if (`$LASTEXITCODE -eq 0) {
+    Start-Process `$targetUrl
+    exit 0
+  }
   Start-Sleep -Seconds 1
 }
 "@
@@ -91,25 +131,8 @@ for (`$attempt = 0; `$attempt -lt 90; `$attempt++) {
 try {
   Set-Location -LiteralPath $projectRoot
 
-  $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-  if ($listener) {
-    if (Test-LhyCanvasEndpoint) {
-      Write-LhyStatus "The service is already running. Opening $url"
-      if (-not $NoBrowser) { Start-Process $url }
-      exit 0
-    }
-
-    $processName = "an unknown process"
-    try {
-      $processName = (Get-Process -Id $listener.OwningProcess -ErrorAction Stop).ProcessName
-    }
-    catch {}
-    throw "Port $port is already used by $processName. The launcher will not switch ports because canvas data is bound to the browser origin."
-  }
-
   $nodeCommand = Get-Command "node.exe" -ErrorAction Stop
-  $npmCommand = Get-Command "npm.cmd" -ErrorAction Stop
+  $pnpmCommand = Get-Command "pnpm.cmd" -ErrorAction Stop
   $rawNodeVersion = (& $nodeCommand.Source --version).Trim()
   $versionGate = Join-Path $projectRoot "scripts\node-version-support.mjs"
   $gateOutput = & $nodeCommand.Source $versionGate "--check" $rawNodeVersion
@@ -129,7 +152,7 @@ try {
   }
 
   New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
-  $lockHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "package-lock.json").Hash
+  $lockHash = Get-FileSha256 "pnpm-lock.yaml"
   $sourceHash = Get-SourceFingerprint
   $previousState = $null
   if (Test-Path -LiteralPath $statePath) {
@@ -138,17 +161,34 @@ try {
 
   $dependenciesMissing = -not (Test-Path -LiteralPath "node_modules\.bin\next.cmd")
   $lockChanged = -not $previousState -or $previousState.lockHash -ne $lockHash
+  $buildMissing = -not (Test-Path -LiteralPath ".next\BUILD_ID")
+  $sourceChanged = -not $previousState -or $previousState.sourceHash -ne $sourceHash
+
+  $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($listener) {
+    $serviceHealthy = Test-LhyCanvasEndpoint $nodeCommand.Source
+    $serviceCurrent = -not $dependenciesMissing -and -not $lockChanged -and -not $buildMissing -and -not $sourceChanged
+    if ($serviceHealthy -and $serviceCurrent) {
+      Write-LhyStatus "The current service is ready. Opening $url"
+      if (-not $NoBrowser) { Start-Process $url }
+      exit 0
+    }
+
+    $restartReason = if (-not $serviceHealthy) { "its browser files are incomplete" } else { "the project source has changed" }
+    Write-LhyStatus "Refreshing the local service because $restartReason."
+    Stop-StaleLhyCanvasService $listener.OwningProcess
+  }
+
   if ($dependenciesMissing -or $lockChanged) {
     Write-LhyStatus "Installing locked dependencies..."
-    & $npmCommand.Source ci --no-audit --no-fund
+    & $pnpmCommand.Source install --frozen-lockfile
     if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed with exit code $LASTEXITCODE." }
   }
 
-  $buildMissing = -not (Test-Path -LiteralPath ".next\BUILD_ID")
-  $sourceChanged = -not $previousState -or $previousState.sourceHash -ne $sourceHash
   if ($buildMissing -or $sourceChanged -or $lockChanged) {
     Write-LhyStatus "Creating the production build..."
-    & $npmCommand.Source run build
+    & $pnpmCommand.Source run build
     if ($LASTEXITCODE -ne 0) { throw "Production build failed with exit code $LASTEXITCODE." }
   }
 
@@ -158,10 +198,10 @@ try {
     builtAt = [DateTime]::UtcNow.ToString("o")
   } | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding UTF8
 
-  Open-LhyCanvasWhenReady
+  Open-LhyCanvasWhenReady $nodeCommand.Source
   Write-LhyStatus "Starting the production service at $url"
   Write-LhyStatus "Close this window or press Ctrl+C to stop the service."
-  & $npmCommand.Source run start -- --hostname 127.0.0.1 --port $port
+  & $pnpmCommand.Source run start --hostname 127.0.0.1 --port $port
   exit $LASTEXITCODE
 }
 catch {

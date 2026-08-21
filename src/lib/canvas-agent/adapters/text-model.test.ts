@@ -408,6 +408,110 @@ describe("text model adapter", () => {
     })
   })
 
+  it("calls Vertex Express generateContent with the server-held API key", async () => {
+    const instructionFixture = "vertex-user-instruction-fixture"
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe(
+        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent"
+      )
+      expect(init?.headers).toMatchObject({ "x-goog-api-key": "vertex-secret" })
+      const body = JSON.parse(String(init?.body)) as {
+        systemInstruction?: { parts?: Array<{ text?: string }> }
+        contents?: Array<{ role?: string; parts?: Array<{ text?: string }> }>
+      }
+      expect(body.systemInstruction?.parts).toHaveLength(1)
+      expect(body.contents?.at(-1)?.role).toBe("user")
+      const userPayload = JSON.parse(body.contents?.at(-1)?.parts?.[0]?.text ?? "null") as {
+        userInstruction?: string
+      }
+      expect(userPayload.userInstruction).toBe(instructionFixture)
+      return Response.json({
+        candidates: [{
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                message: "我会生成竹林武者图片。",
+                summary: "竹林武者图片",
+                normalizedInstruction: "竹林中两位武者对峙。",
+                intent: "image",
+              }),
+            }],
+          },
+        }],
+      })
+    })
+    const adapter = createTextModelAdapter({ fetchImpl })
+
+    const result = await adapter.interpret(
+      { userInstruction: instructionFixture },
+      {
+        protocol: "vertex-express",
+        baseUrl: "https://aiplatform.googleapis.com",
+        apiKey: "vertex-secret",
+        model: "gemini-2.5-flash",
+      }
+    )
+
+    expect(result.intent).toBe("image")
+  })
+
+  it("rejects a non-Gemini model before calling Vertex", async () => {
+    const fetchImpl = vi.fn()
+    const adapter = createTextModelAdapter({ fetchImpl })
+
+    await expect(adapter.interpret(
+      { userInstruction: "你好" },
+      {
+        protocol: "vertex-express",
+        baseUrl: "https://aiplatform.googleapis.com",
+        apiKey: "vertex-secret",
+        model: "gpt-4.1-mini",
+      }
+    )).rejects.toThrow("Vertex 模型名不兼容")
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it("calls Anthropic Messages with the server-held key and no guessed path", async () => {
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe("https://api.anthropic.com/v1/messages")
+      expect(init?.headers).toMatchObject({
+        "x-api-key": "anthropic-secret",
+        "anthropic-version": "2023-06-01",
+      })
+      const body = JSON.parse(String(init?.body)) as {
+        model?: string
+        max_tokens?: number
+        system?: string
+        messages?: Array<{ role?: string; content?: string }>
+      }
+      expect(body.model).toBe("claude-sonnet-4-20250514")
+      expect(body.max_tokens).toBeGreaterThan(0)
+      expect(body.system).toContain("Return one JSON object only")
+      expect(body.messages?.at(-1)?.role).toBe("user")
+      return Response.json({
+        content: [{ type: "text", text: JSON.stringify({
+          message: "我会生成图片。",
+          summary: "图片生成",
+          normalizedInstruction: "生成一张图片",
+          intent: "image",
+        }) }],
+      })
+    })
+    const adapter = createTextModelAdapter({ fetchImpl })
+
+    const result = await adapter.interpret(
+      { userInstruction: "生成一张图片" },
+      {
+        protocol: "anthropic",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "anthropic-secret",
+        model: "claude-sonnet-4-20250514",
+      }
+    )
+
+    expect(result.intent).toBe("image")
+  })
+
   it("resolves a private canvas image with the default shared resolver", async () => {
     const dataRoot = await mkdtemp(join(tmpdir(), "lhy-text-model-private-"))
     roots.push(dataRoot)

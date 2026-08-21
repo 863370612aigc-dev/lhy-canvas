@@ -75,14 +75,15 @@ describe("createImageGenerationAdapter", () => {
       String(fetchImpl.mock.calls[0]?.[1]?.body)
     ) as Record<string, unknown>
     expect(firstBody).toMatchObject({
-      baseUrl: "https://provider.example/v1",
-      apiKey: "secret-key",
       model: "image-model",
       width: 480,
       height: 270,
       sourceImageSrc: "data:image/png;base64,source",
       parentVersionId: "source-version",
     })
+    expect(firstBody).not.toHaveProperty("baseUrl")
+    expect(firstBody).not.toHaveProperty("apiKey")
+    expect(firstBody).not.toHaveProperty("protocol")
     expect(firstBody.prompt).toContain("保留原图，只替换标题")
     expect(firstBody.prompt).toContain("不要改变构图")
     expect(artifacts).toEqual([

@@ -72,6 +72,51 @@ describe("writeAgentPromptToCanvas", () => {
     )
   })
 
+  it("caps long prompt nodes to a preview-sized canvas card", async () => {
+    const publish = vi.fn(async (batch: AgentCanvasCommandBatch) => ({
+      batchId: batch.id,
+      taskId: batch.taskId,
+      status: "applied" as const,
+      resultNodeIds: ["shape-prompt"],
+      artifactNodeIds: {},
+      errors: [],
+    }))
+    const base = promptTask()
+    const task = agentTaskSchema.parse({
+      ...base,
+      id: "task-long-prompt",
+      compiledPrompt: {
+        ...base.compiledPrompt,
+        outputs: [
+          {
+            ...base.compiledPrompt?.outputs[0],
+            id: "task-long-output",
+            prompt: "连续镜头细节。".repeat(6_000),
+          },
+        ],
+      },
+    })
+
+    await writeAgentPromptToCanvas(
+      {
+        task,
+        sourceBounds: { x: 10, y: 20, w: 360, h: 480 },
+        viewportBounds: { x: 0, y: 0, w: 1600, h: 900 },
+      },
+      { publish, now: () => now }
+    )
+
+    const command = publish.mock.calls[0]?.[0].commands[0]
+    expect(command).toMatchObject({
+      type: "create-prompt-node",
+      bounds: expect.objectContaining({ h: 960 }),
+    })
+    expect(command && "content" in command ? command.content.length : 99999).toBeLessThanOrEqual(8_192)
+    expect(command && "content" in command ? command.content : "").toContain(
+      "完整提示词已折叠"
+    )
+  })
+
   it("places a prompt after occupied canvases without overlapping them", async () => {
     const publish = vi.fn(async (batch: AgentCanvasCommandBatch) => ({
       batchId: batch.id,
