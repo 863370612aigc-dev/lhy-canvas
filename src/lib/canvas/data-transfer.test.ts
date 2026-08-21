@@ -75,6 +75,7 @@ describe("canvas media transfer", () => {
       state: "fresh",
       sourceNodeIds: ["image-a"],
       missingSourceNodeIds: [],
+      pendingSourceNodeIds: [],
     })
   })
 
@@ -119,10 +120,11 @@ describe("canvas media transfer", () => {
     expect(transfer.references[0]?.sourceNodeId).toBe("image-a")
     expect(transfer.state).toBe("missing")
     expect(transfer.missingSourceNodeIds).toEqual(["deleted-image"])
+    expect(transfer.pendingSourceNodeIds).toEqual([])
     expect(transfer.sourceNodeIds).toEqual(["image-a", "deleted-image"])
   })
 
-  it("treats an unresolvable source without a payload as missing", () => {
+  it("reports a connected source that has not generated yet as pending, not missing", () => {
     const transfer = resolveCanvasMediaTransfer([
       {
         sourceNodeId: "image-a",
@@ -132,8 +134,44 @@ describe("canvas media transfer", () => {
     ])
 
     expect(transfer.references).toEqual([])
+    expect(transfer.pendingSourceNodeIds).toEqual(["image-a"])
+    expect(transfer.missingSourceNodeIds).toEqual([])
+    // A node that simply has not generated yet must not block generation the
+    // way a deleted upstream node does.
+    expect(transfer.state).toBe("fresh")
+  })
+
+  it("keeps a deleted upstream node separate from one that is merely pending", () => {
+    const transfer = resolveCanvasMediaTransfer([
+      {
+        sourceNodeId: "not-generated-yet",
+        state: "fresh",
+        mediaType: "image",
+      },
+      {
+        sourceNodeId: "deleted-image",
+        state: "missing",
+        mediaType: "image",
+      },
+    ])
+
+    expect(transfer.pendingSourceNodeIds).toEqual(["not-generated-yet"])
+    expect(transfer.missingSourceNodeIds).toEqual(["deleted-image"])
     expect(transfer.state).toBe("missing")
-    expect(transfer.missingSourceNodeIds).toEqual(["image-a"])
+  })
+
+  it("keeps a stale source pending without downgrading it to fresh", () => {
+    const transfer = resolveCanvasMediaTransfer([
+      {
+        sourceNodeId: "image-a",
+        state: "stale",
+        mediaType: "image",
+      },
+    ])
+
+    expect(transfer.references).toEqual([])
+    expect(transfer.pendingSourceNodeIds).toEqual(["image-a"])
+    expect(transfer.state).toBe("stale")
   })
 
   it("numbers each media kind independently and drops duplicate sources", () => {

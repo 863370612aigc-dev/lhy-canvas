@@ -116,6 +116,54 @@ describe("GenerationPanel node model picker", () => {
     expect(screen.getByRole("status", { name: "上游引用缺失，请重新连接后生成" })).toBeTruthy()
   })
 
+  it("warns without blocking while an upstream source has not generated yet", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt="本地补充"
+        pendingReferenceCount={2}
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    // Connect-then-generate is the normal authoring order, so a not-yet-generated
+    // upstream node must warn rather than deadlock the button.
+    expect((screen.getByRole("button", { name: "生成图片" }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByRole("status", { name: "2 个上游节点尚未生成，将不带这些引用生成" })).toBeTruthy()
+  })
+
+  it("prefers the missing warning when a source is missing and another is pending", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt="本地补充"
+        dataState="missing"
+        pendingReferenceCount={1}
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    expect((screen.getByRole("button", { name: "生成图片" }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole("status", { name: "上游引用缺失，请重新连接后生成" })).toBeTruthy()
+    expect(screen.queryByRole("status", { name: /尚未生成/ })).toBeNull()
+  })
+
   it("opens a viewport editor from the top-right expand control", async () => {
     const user = userEvent.setup()
     render(

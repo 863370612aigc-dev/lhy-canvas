@@ -4968,6 +4968,12 @@
   color: color-mix(in srgb, var(--destructive) 78%, white);
 }
 
+/* Pending is a warning, not a break: it borrows the stale amber, not the error red. */
+.generation-panel-status-message.is-pending {
+  background: color-mix(in srgb, var(--flow-stale) 12%, transparent);
+  color: color-mix(in srgb, var(--flow-stale) 78%, white);
+}
+
 .node-connector-menu__label {
   padding: var(--canvas-space-1-75) var(--canvas-space-2-5) var(--canvas-space-1-25);
   color: var(--muted-foreground);

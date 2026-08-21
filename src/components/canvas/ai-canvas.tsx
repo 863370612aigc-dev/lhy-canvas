@@ -131,6 +131,7 @@ import {
   resolveCanvasMediaTransfer,
   resolveCanvasPromptTransfer,
   type CanvasMediaKind,
+  type CanvasMediaTransfer,
   type CanvasMediaTransferInput,
   type CanvasTextTransferInput,
 } from "@/lib/canvas/data-transfer"
@@ -3311,9 +3312,32 @@ export function exportAgentCanvasContextSnapshot(
   )
 }
 
-async function getVideoNodeReferenceImages(editor: Editor, videoShapeId: TLShapeId): Promise<ReferenceImage[]> {
+type CanvasNodeReferenceResult = {
+  references: ReferenceImage[]
+  /** Connected upstream nodes that hold no media yet. Warns; never blocks. */
+  pendingCount: number
+}
+
+const EMPTY_REFERENCE_RESULT: CanvasNodeReferenceResult = { references: [], pendingCount: 0 }
+
+function toReferenceResult(transfer: CanvasMediaTransfer): CanvasNodeReferenceResult {
+  return {
+    references: transfer.references.map((reference) => ({
+      id: `data-reference-${reference.sourceNodeId}`,
+      name: reference.name,
+      src: reference.src,
+      mediaType: reference.mediaType,
+    })),
+    pendingCount: transfer.pendingSourceNodeIds.length,
+  }
+}
+
+async function getVideoNodeReferenceImages(
+  editor: Editor,
+  videoShapeId: TLShapeId
+): Promise<CanvasNodeReferenceResult> {
   const videoShape = editor.getShape(videoShapeId)
-  if (!videoShape) return []
+  if (!videoShape) return EMPTY_REFERENCE_RESULT
   const meta = shapeMeta(videoShape)
   const dataInputs = parseCanvasDataInputs(meta).filter(
     (edge) => edge.targetPortId === "references"
@@ -3376,20 +3400,15 @@ async function getVideoNodeReferenceImages(editor: Editor, videoShapeId: TLShape
     })
   )
 
-  return resolveCanvasMediaTransfer(transferInputs).references.map((reference) => ({
-    id: `data-reference-${reference.sourceNodeId}`,
-    name: reference.name,
-    src: reference.src,
-    mediaType: reference.mediaType,
-  }))
+  return toReferenceResult(resolveCanvasMediaTransfer(transferInputs))
 }
 
 async function getImageNodeReferenceImages(
   editor: Editor,
   imageNodeShapeId: TLShapeId
-): Promise<ReferenceImage[]> {
+): Promise<CanvasNodeReferenceResult> {
   const imageNodeShape = editor.getShape(imageNodeShapeId)
-  if (!imageNodeShape) return []
+  if (!imageNodeShape) return EMPTY_REFERENCE_RESULT
   const imageSourceIds = parseCanvasDataInputs(shapeMeta(imageNodeShape))
     .filter((edge) => edge.targetPortId === "references" && edge.dataType === "image")
     .map((edge) => edge.sourceNodeId)
@@ -3429,12 +3448,7 @@ async function getImageNodeReferenceImages(
     })
   )
 
-  return resolveCanvasMediaTransfer(transferInputs).references.map((reference) => ({
-    id: `data-reference-${reference.sourceNodeId}`,
-    name: reference.name,
-    src: reference.src,
-    mediaType: reference.mediaType,
-  }))
+  return toReferenceResult(resolveCanvasMediaTransfer(transferInputs))
 }
 
 function getCanvasDataTextInputs(
@@ -3537,6 +3551,7 @@ export function AiCanvas() {
   const [versionNodeLinks, setVersionNodeLinks] = useState<CanvasNodeLink[]>([])
   const [selectedDataNodeHasUsableText, setSelectedDataNodeHasUsableText] = useState(false)
   const [selectedDataNodeState, setSelectedDataNodeState] = useState<CanvasDataState>("fresh")
+  const [pendingReferenceCount, setPendingReferenceCount] = useState(0)
   const [canvasDataNodes, setCanvasDataNodes] = useState<CanvasDataNodeOverlay[]>([])
   const [nodeInputMenu, setNodeInputMenu] = useState<{
     x: number
@@ -3864,6 +3879,10 @@ export function AiCanvas() {
         : 0
     )
 
+    // Reset once here so every selection branch starts clean; the async
+    // reference resolvers below set the real count for the new selection.
+    setPendingReferenceCount(0)
+
     if (nextSelection?.kind === "holder") {
       setVideoReferenceImages([])
       const selectedImageNodeId = nextSelection.shapeId
@@ -3891,13 +3910,14 @@ export function AiCanvas() {
           )
         }
       }
-      void getImageNodeReferenceImages(editor, selectedImageNodeId as TLShapeId).then((images) => {
+      void getImageNodeReferenceImages(editor, selectedImageNodeId as TLShapeId).then((result) => {
         const currentSelection = getSelection(editor)
         if (
           currentSelection?.kind === "holder" &&
           currentSelection.shapeId === selectedImageNodeId
         ) {
-          setImageNodeReferenceImages(images)
+          setImageNodeReferenceImages(result.references)
+          setPendingReferenceCount(result.pendingCount)
         }
       })
     } else if (nextSelection?.kind === "image") {
@@ -3930,10 +3950,11 @@ export function AiCanvas() {
       }
       const selectedVideoShapeId = nextSelection.shapeId
       setVideoReferenceImages([])
-      void getVideoNodeReferenceImages(editor, selectedVideoShapeId as TLShapeId).then((images) => {
+      void getVideoNodeReferenceImages(editor, selectedVideoShapeId as TLShapeId).then((result) => {
         const currentSelection = getSelection(editor)
         if (currentSelection?.kind === "video" && currentSelection.shapeId === selectedVideoShapeId) {
-          setVideoReferenceImages(images)
+          setVideoReferenceImages(result.references)
+          setPendingReferenceCount(result.pendingCount)
         }
       })
     } else {
@@ -8104,6 +8125,7 @@ export function AiCanvas() {
           lockedReferenceImages={imageNodeReferenceImages}
           hasResolvedPrompt={selectedDataNodeHasTextInput}
           dataState={selectedDataNodeState}
+          pendingReferenceCount={pendingReferenceCount}
           modelId={imageModel}
           availableModels={imageModelChoices}
           imageGenerationSettings={imageGenerationSettings}
@@ -8128,6 +8150,7 @@ export function AiCanvas() {
           lockedReferenceImages={videoReferenceImages}
           hasResolvedPrompt={selectedDataNodeHasTextInput}
           dataState={selectedDataNodeState}
+          pendingReferenceCount={pendingReferenceCount}
           videoDurationSeconds={videoDurationSeconds}
           videoResolution={videoResolution}
           modelId={videoModel}

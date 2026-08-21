@@ -59,7 +59,10 @@ export type CanvasMediaTransfer = {
   readonly references: readonly CanvasMediaReference[]
   readonly state: CanvasDataState
   readonly sourceNodeIds: readonly string[]
+  /** Upstream nodes that no longer exist. These break the link and block generation. */
   readonly missingSourceNodeIds: readonly string[]
+  /** Upstream nodes that exist but hold no media yet. These warn without blocking. */
+  readonly pendingSourceNodeIds: readonly string[]
 }
 
 const MEDIA_KIND_LABEL: Record<CanvasMediaKind, string> = {
@@ -70,24 +73,39 @@ const MEDIA_KIND_LABEL: Record<CanvasMediaKind, string> = {
 /**
  * Resolve upstream media edges into generation references.
  *
- * A source without a resolvable payload is reported as missing rather than
- * dropped, so a deleted upstream node surfaces instead of silently shrinking
- * the reference set. Stale sources still contribute their latest payload so a
- * rerun uses current data while the caller can still show the stale state.
+ * Two failure modes are kept apart on purpose. A deleted upstream node is
+ * `missing`: the link is broken, and the caller blocks generation. A node that
+ * still exists but holds no media yet — freshly created, or created by a
+ * workflow preset that connects before generating — is `pending`: the caller
+ * warns but must not block, because connect-then-generate is the normal
+ * authoring order. Collapsing the two would deadlock that flow.
+ *
+ * Stale sources still contribute their latest payload so a rerun uses current
+ * data while the caller can still show the stale state.
  */
 export function resolveCanvasMediaTransfer(
   inputs: readonly CanvasMediaTransferInput[]
 ): CanvasMediaTransfer {
   const references: CanvasMediaReference[] = []
   const missingSourceNodeIds: string[] = []
+  const pendingSourceNodeIds: string[] = []
+  const pendingStates: CanvasDataState[] = []
   const seenReferenceKeys = new Set<string>()
   const kindCounts: Record<CanvasMediaKind, number> = { image: 0, video: 0 }
 
   for (const input of inputs) {
-    const src = input.src?.trim()
-    if (!src || input.state === "missing") {
+    if (input.state === "missing") {
       if (!missingSourceNodeIds.includes(input.sourceNodeId)) {
         missingSourceNodeIds.push(input.sourceNodeId)
+      }
+      continue
+    }
+
+    const src = input.src?.trim()
+    if (!src) {
+      if (!pendingSourceNodeIds.includes(input.sourceNodeId)) {
+        pendingSourceNodeIds.push(input.sourceNodeId)
+        pendingStates.push(input.state)
       }
       continue
     }
@@ -108,6 +126,7 @@ export function resolveCanvasMediaTransfer(
 
   const effectiveStates: CanvasDataState[] = [
     ...references.map((reference) => reference.state),
+    ...pendingStates,
     ...missingSourceNodeIds.map(() => "missing" as const),
   ]
 
@@ -116,5 +135,6 @@ export function resolveCanvasMediaTransfer(
     state: combineTransferState(effectiveStates),
     sourceNodeIds: Array.from(new Set(inputs.map((input) => input.sourceNodeId))),
     missingSourceNodeIds,
+    pendingSourceNodeIds,
   }
 }
