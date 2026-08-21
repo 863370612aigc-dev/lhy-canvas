@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { resolveCanvasPromptTransfer } from "./data-transfer"
+import { resolveCanvasMediaTransfer, resolveCanvasPromptTransfer } from "./data-transfer"
 
 describe("canvas data transfer", () => {
   it("passes current upstream text into the real generation prompt before local text", () => {
@@ -48,5 +48,127 @@ describe("canvas data transfer", () => {
       state: "missing",
       sourceNodeIds: ["deleted-text"],
     })
+  })
+})
+
+describe("canvas media transfer", () => {
+  it("passes a current upstream image through as a fresh reference", () => {
+    const transfer = resolveCanvasMediaTransfer([
+      {
+        sourceNodeId: "image-a",
+        state: "fresh",
+        mediaType: "image",
+        src: "asset:upstream-image",
+      },
+    ])
+
+    expect(transfer).toEqual({
+      references: [
+        {
+          sourceNodeId: "image-a",
+          mediaType: "image",
+          src: "asset:upstream-image",
+          name: "上游图片 1",
+          state: "fresh",
+        },
+      ],
+      state: "fresh",
+      sourceNodeIds: ["image-a"],
+      missingSourceNodeIds: [],
+    })
+  })
+
+  it("keeps the latest stale media available for rerun while reporting stale", () => {
+    const transfer = resolveCanvasMediaTransfer([
+      {
+        sourceNodeId: "video-a",
+        state: "stale",
+        mediaType: "video",
+        src: "asset:regenerated-video",
+      },
+    ])
+
+    expect(transfer.references).toEqual([
+      {
+        sourceNodeId: "video-a",
+        mediaType: "video",
+        src: "asset:regenerated-video",
+        name: "上游视频 1",
+        state: "stale",
+      },
+    ])
+    expect(transfer.state).toBe("stale")
+  })
+
+  it("reports a deleted upstream node as missing instead of silently dropping it", () => {
+    const transfer = resolveCanvasMediaTransfer([
+      {
+        sourceNodeId: "image-a",
+        state: "fresh",
+        mediaType: "image",
+        src: "asset:kept-image",
+      },
+      {
+        sourceNodeId: "deleted-image",
+        state: "missing",
+        mediaType: "image",
+      },
+    ])
+
+    expect(transfer.references).toHaveLength(1)
+    expect(transfer.references[0]?.sourceNodeId).toBe("image-a")
+    expect(transfer.state).toBe("missing")
+    expect(transfer.missingSourceNodeIds).toEqual(["deleted-image"])
+    expect(transfer.sourceNodeIds).toEqual(["image-a", "deleted-image"])
+  })
+
+  it("treats an unresolvable source without a payload as missing", () => {
+    const transfer = resolveCanvasMediaTransfer([
+      {
+        sourceNodeId: "image-a",
+        state: "fresh",
+        mediaType: "image",
+      },
+    ])
+
+    expect(transfer.references).toEqual([])
+    expect(transfer.state).toBe("missing")
+    expect(transfer.missingSourceNodeIds).toEqual(["image-a"])
+  })
+
+  it("numbers each media kind independently and drops duplicate sources", () => {
+    const transfer = resolveCanvasMediaTransfer([
+      {
+        sourceNodeId: "image-a",
+        state: "fresh",
+        mediaType: "image",
+        src: "asset:image-a",
+      },
+      {
+        sourceNodeId: "image-a",
+        state: "fresh",
+        mediaType: "image",
+        src: "asset:image-a",
+      },
+      {
+        sourceNodeId: "image-b",
+        state: "fresh",
+        mediaType: "image",
+        src: "asset:image-b",
+      },
+      {
+        sourceNodeId: "video-a",
+        state: "fresh",
+        mediaType: "video",
+        src: "asset:video-a",
+      },
+    ])
+
+    expect(transfer.references.map((reference) => reference.name)).toEqual([
+      "上游图片 1",
+      "上游图片 2",
+      "上游视频 1",
+    ])
+    expect(transfer.state).toBe("fresh")
   })
 })

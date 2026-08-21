@@ -180,6 +180,7 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 - **Color**: text, image, video, audio, storyboard, and material each keep one semantic color across links and ports; stale overrides with amber, missing overrides with error red, and selection increases glow/weight without changing the data-type identity.
 - **Motion**: one filled, double-tapered comet travels source-to-target with linear timing; reduced-motion keeps a static glow.
 - **Transfer**: fresh consumes the recorded upstream revision, stale reruns with the latest upstream value then refreshes consumed revisions, and missing blocks generation until the broken reference is reconnected or removed.
+- **Transfer contract**: text and media edges resolve through one contract in `data-transfer.ts`. `resolveCanvasPromptTransfer()` joins upstream text ahead of the local prompt; `resolveCanvasMediaTransfer()` returns upstream image/video references. Both combine per-edge states with the same precedence — any `missing` wins, then any `stale`, otherwise `fresh`. A stale source still contributes its latest payload so a rerun uses current data. A source whose payload cannot be resolved — the upstream node was deleted, or holds no media yet — is reported in `missingSourceNodeIds` rather than dropped, so a broken reference surfaces instead of silently shrinking the reference set. Reference labels (`上游图片 N` / `上游视频 N`) are numbered per media kind by this module, not by call sites.
 
 ### Add-node menu
 

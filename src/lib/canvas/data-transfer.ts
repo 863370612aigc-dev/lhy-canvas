@@ -12,9 +12,11 @@ export type CanvasPromptTransfer = {
   readonly sourceNodeIds: readonly string[]
 }
 
-function combineTransferState(inputs: readonly CanvasTextTransferInput[]): CanvasDataState {
-  if (inputs.some((input) => input.state === "missing")) return "missing"
-  if (inputs.some((input) => input.state === "stale")) return "stale"
+function combineTransferState(
+  states: readonly CanvasDataState[]
+): CanvasDataState {
+  if (states.some((state) => state === "missing")) return "missing"
+  if (states.some((state) => state === "stale")) return "stale"
   return "fresh"
 }
 
@@ -31,7 +33,88 @@ export function resolveCanvasPromptTransfer(
 
   return {
     prompt: Array.from(new Set(promptParts)).join("\n\n"),
-    state: combineTransferState(inputs),
+    state: combineTransferState(inputs.map((input) => input.state)),
     sourceNodeIds: Array.from(new Set(inputs.map((input) => input.sourceNodeId))),
+  }
+}
+
+export type CanvasMediaKind = "image" | "video"
+
+export type CanvasMediaTransferInput = {
+  readonly sourceNodeId: string
+  readonly state: CanvasDataState
+  readonly mediaType: CanvasMediaKind
+  readonly src?: string
+}
+
+export type CanvasMediaReference = {
+  readonly sourceNodeId: string
+  readonly mediaType: CanvasMediaKind
+  readonly src: string
+  readonly name: string
+  readonly state: CanvasDataState
+}
+
+export type CanvasMediaTransfer = {
+  readonly references: readonly CanvasMediaReference[]
+  readonly state: CanvasDataState
+  readonly sourceNodeIds: readonly string[]
+  readonly missingSourceNodeIds: readonly string[]
+}
+
+const MEDIA_KIND_LABEL: Record<CanvasMediaKind, string> = {
+  image: "上游图片",
+  video: "上游视频",
+}
+
+/**
+ * Resolve upstream media edges into generation references.
+ *
+ * A source without a resolvable payload is reported as missing rather than
+ * dropped, so a deleted upstream node surfaces instead of silently shrinking
+ * the reference set. Stale sources still contribute their latest payload so a
+ * rerun uses current data while the caller can still show the stale state.
+ */
+export function resolveCanvasMediaTransfer(
+  inputs: readonly CanvasMediaTransferInput[]
+): CanvasMediaTransfer {
+  const references: CanvasMediaReference[] = []
+  const missingSourceNodeIds: string[] = []
+  const seenReferenceKeys = new Set<string>()
+  const kindCounts: Record<CanvasMediaKind, number> = { image: 0, video: 0 }
+
+  for (const input of inputs) {
+    const src = input.src?.trim()
+    if (!src || input.state === "missing") {
+      if (!missingSourceNodeIds.includes(input.sourceNodeId)) {
+        missingSourceNodeIds.push(input.sourceNodeId)
+      }
+      continue
+    }
+
+    const referenceKey = `${input.sourceNodeId}::${src}`
+    if (seenReferenceKeys.has(referenceKey)) continue
+    seenReferenceKeys.add(referenceKey)
+
+    kindCounts[input.mediaType] += 1
+    references.push({
+      sourceNodeId: input.sourceNodeId,
+      mediaType: input.mediaType,
+      src,
+      name: `${MEDIA_KIND_LABEL[input.mediaType]} ${kindCounts[input.mediaType]}`,
+      state: input.state,
+    })
+  }
+
+  const effectiveStates: CanvasDataState[] = [
+    ...references.map((reference) => reference.state),
+    ...missingSourceNodeIds.map(() => "missing" as const),
+  ]
+
+  return {
+    references,
+    state: combineTransferState(effectiveStates),
+    sourceNodeIds: Array.from(new Set(inputs.map((input) => input.sourceNodeId))),
+    missingSourceNodeIds,
   }
 }

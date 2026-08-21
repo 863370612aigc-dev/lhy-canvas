@@ -128,7 +128,9 @@ import {
   type CanvasDataType,
 } from "@/lib/canvas/data-graph"
 import {
+  resolveCanvasMediaTransfer,
   resolveCanvasPromptTransfer,
+  type CanvasMediaTransferInput,
   type CanvasTextTransferInput,
 } from "@/lib/canvas/data-transfer"
 import {
@@ -3389,33 +3391,47 @@ async function getImageNodeReferenceImages(
     .filter((edge) => edge.targetPortId === "references" && edge.dataType === "image")
     .map((edge) => edge.sourceNodeId)
 
-  const references = await Promise.all(
-    Array.from(new Set(imageSourceIds)).map(async (sourceNodeId, index): Promise<ReferenceImage | null> => {
+  const imageEdges = parseCanvasDataInputs(shapeMeta(imageNodeShape)).filter(
+    (edge) => edge.targetPortId === "references" && edge.dataType === "image"
+  )
+
+  const transferInputs = await Promise.all(
+    Array.from(new Set(imageSourceIds)).map(async (sourceNodeId): Promise<CanvasMediaTransferInput> => {
+      const edge = imageEdges.find((candidate) => candidate.sourceNodeId === sourceNodeId)
       const canonicalId = getCanvasDataNodeId(editor, sourceNodeId)
       const sourceShape = canonicalId ? editor.getShape(canonicalId) : null
-      if (!sourceShape || getCanvasDataNodeKind(sourceShape) !== "image") return null
+      if (!sourceShape || getCanvasDataNodeKind(sourceShape) !== "image") {
+        return { sourceNodeId, state: "missing", mediaType: "image" }
+      }
+      const state: CanvasDataState =
+        edge && getCanvasDataNodeRevision(sourceShape, "image") === edge.sourceRevision
+          ? "fresh"
+          : "stale"
       const imageShapeId =
         sourceShape.type === "image"
           ? (sourceShape.id as TLShapeId)
           : getLatestImageShapeIdFromHolder(editor, sourceShape.id as TLShapeId)
-      if (!imageShapeId) return null
+      if (!imageShapeId) return { sourceNodeId, state, mediaType: "image" }
       const imageShape = editor.getShape(imageShapeId)
       const src = getImageShapeSource(editor, imageShapeId)
-      if (!src || imageShape?.type !== "image") return null
+      if (!src || imageShape?.type !== "image") {
+        return { sourceNodeId, state, mediaType: "image" }
+      }
       const resolvedSrc = src.startsWith("asset:")
         ? (await editor.resolveAssetUrl(imageShape.props.assetId, {
             shouldResolveToOriginal: true,
           })) ?? src
         : src
-      return {
-        id: `data-reference-${imageShapeId}`,
-        name: `上游图片 ${index + 1}`,
-        src: resolvedSrc,
-        mediaType: "image" as const,
-      }
+      return { sourceNodeId, state, mediaType: "image", src: resolvedSrc }
     })
   )
-  return references.flatMap((reference) => (reference ? [reference] : []))
+
+  return resolveCanvasMediaTransfer(transferInputs).references.map((reference) => ({
+    id: `data-reference-${reference.sourceNodeId}`,
+    name: reference.name,
+    src: reference.src,
+    mediaType: reference.mediaType,
+  }))
 }
 
 function getCanvasDataTextInputs(
