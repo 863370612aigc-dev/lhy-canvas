@@ -139,6 +139,25 @@ describe("CanvasApiConfigDialog model catalog", () => {
     expect(secretsSent).toEqual(["secret-key"])
   })
 
+  it("blocks a save that cannot run and names every problem at once", async () => {
+    const user = userEvent.setup()
+    globalThis.fetch = providerAwareFetch()
+    await openDialog()
+
+    await user.clear(screen.getByLabelText("图片生成 Base URL"))
+    await user.clear(screen.getByLabelText("图片生成模型名"))
+    await user.click(screen.getByRole("button", { name: "保存配置" }))
+
+    const issues = screen.getByRole("list", { name: "配置检查结果" })
+    expect(issues.querySelectorAll("li").length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByRole("status", { name: "请填写 Base URL" })).toBeTruthy()
+    expect(screen.getByRole("status", { name: "请填写模型名称" })).toBeTruthy()
+    // Nothing reached the server, so no configuration was stored.
+    const configPosts = (globalThis.fetch as ReturnType<typeof providerAwareFetch>).mock.calls
+      .filter(([url, init]) => String(url) === "/api/provider-config" && init?.method === "POST")
+    expect(configPosts).toHaveLength(0)
+  })
+
   it("saves an explicit manual classification and lets a confirmed model become the default", async () => {
     const user = userEvent.setup()
     globalThis.fetch = providerAwareFetch()

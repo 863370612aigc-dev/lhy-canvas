@@ -29,6 +29,10 @@ import {
   type ModelModality,
 } from "@/lib/canvas/model-catalog"
 import { findProviderPresetId, getProviderPresetsForSlot } from "@/lib/canvas/provider-presets"
+import {
+  validateApiConfigDraft,
+  type ConfigIssue,
+} from "@/lib/canvas/api-config-validation"
 
 type ApiConfigMode = "text" | "image" | "video"
 
@@ -181,6 +185,7 @@ export function CanvasApiConfigDialog() {
     agentEnabled ? "text" : "image"
   )
   const [configMessage, setConfigMessage] = useState("")
+  const [configIssues, setConfigIssues] = useState<readonly ConfigIssue[]>([])
   const [isApiKeyVisible, setIsApiKeyVisible] = useState(false)
   const [apiConfig, setApiConfig] = useState<ApiConfig>(() => {
     return readApiConfigFromSession()
@@ -215,6 +220,7 @@ export function CanvasApiConfigDialog() {
 
   const updateDraftConfig = (key: keyof ApiConfig, value: string) => {
     setConfigMessage("")
+    setConfigIssues([])
     setDraftConfig((current) => ({ ...current, [key]: value }))
   }
 
@@ -240,8 +246,17 @@ export function CanvasApiConfigDialog() {
     metadataRequestIdRef.current += 1
     const activeMode = API_CONFIG_MODES[configMode]
     const trimmedBaseUrl = draftConfig[activeMode.baseUrlKey].trim()
-    if (trimmedBaseUrl && !/^https?:\/\//.test(trimmedBaseUrl)) {
-      setConfigMessage("Base URL 要填接口地址，例如 https://openrouter.ai/api/v1，API Key 请填到下面一栏。")
+    const validation = validateApiConfigDraft({
+      slot: configMode,
+      protocol: draftConfig[activeMode.providerKey] as ProviderProtocol,
+      baseUrl: trimmedBaseUrl,
+      model: draftConfig[activeMode.modelKey],
+      apiKey: draftConfig[activeMode.apiKeyKey],
+      serverManaged: apiConfig[activeMode.configuredKey] === true,
+    })
+    setConfigIssues(validation.issues)
+    if (!validation.canSave) {
+      setConfigMessage("配置还不完整，请先处理下面标出的问题。")
       return
     }
     const normalizedDraft =
@@ -794,6 +809,24 @@ export function CanvasApiConfigDialog() {
                 <div className={`mt-3 rounded-2xl border p-3 text-xs ${saveSucceeded ? "border-primary/25 bg-primary/8 text-primary" : "border-destructive/30 bg-destructive/10 text-destructive"}`}>
                   {configMessage}
                 </div>
+              ) : null}
+              {configIssues.length > 0 ? (
+                <ul className="mt-3 space-y-2" aria-label="配置检查结果">
+                  {configIssues.map((issue) => (
+                    <li
+                      key={`${issue.field}-${issue.level}`}
+                      role="status"
+                      aria-label={issue.message}
+                      className={`rounded-2xl border p-3 text-xs ${
+                        issue.level === "error"
+                          ? "border-destructive/30 bg-destructive/10 text-destructive"
+                          : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                      }`}
+                    >
+                      {issue.message}
+                    </li>
+                  ))}
+                </ul>
               ) : null}
 
             </div>

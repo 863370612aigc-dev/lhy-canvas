@@ -183,6 +183,14 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 - **Pending vs missing**: a deleted upstream node is `missing` — the link is broken, the composer shows the error-red notice and generation is blocked. An upstream node that still exists but holds no media yet is *pending*: the composer shows an amber `is-pending` notice naming how many upstream nodes will be skipped, and generation stays enabled. Connect-then-generate is the normal authoring order — workflow presets create and connect nodes before any of them have output — so treating pending as missing would deadlock that flow. `missing` takes precedence when both apply.
 - **Transfer contract**: text and media edges resolve through one contract in `data-transfer.ts`. `resolveCanvasPromptTransfer()` joins upstream text ahead of the local prompt; `resolveCanvasMediaTransfer()` returns upstream image/video references. Both combine per-edge states with the same precedence — any `missing` wins, then any `stale`, otherwise `fresh`. A stale source still contributes its latest payload so a rerun uses current data. A source whose payload cannot be resolved — the upstream node was deleted, or holds no media yet — is reported in `missingSourceNodeIds` rather than dropped, so a broken reference surfaces instead of silently shrinking the reference set. Reference labels (`上游图片 N` / `上游视频 N`) are numbered per media kind by this module, not by call sites.
 
+### Provider configuration check
+
+- **Before saving, not at generation**: `validateApiConfigDraft()` checks a provider slot statically — nothing contacts the provider. Saving previously only checked that a non-empty Base URL started with `http`, so a blank Base URL, blank model, or unusable protocol saved cleanly and failed only once the user had waited on a generation.
+- **Errors block, warnings do not**: a missing or malformed Base URL, a missing model, and a protocol the slot cannot use are errors. A Base URL that is a full endpoint (`…/chat/completions`) is a warning — it is a likely paste mistake, not a certainty.
+- **A blank API key warns**: it is legitimate when the secret comes from `LHY_PROVIDER_*_SECRET`, when the server already holds one from an earlier save (the field never echoes it back, so editing only the model leaves it empty), or when the endpoint needs no auth. Blocking would break all three.
+- **Credentials in the URL are refused**: a key pasted into the Base URL field, or `user:pass@` inside it, is an error — the URL reaches logs and referrers.
+- **All at once**: every problem is reported in one pass, so setup is not a guessing game.
+
 ### Generation gate
 
 - **One decision**: `resolveGenerationGate()` decides whether a node may generate, and both the composer's submit button and the generation calls read it. They previously decided this separately, with the upstream-missing text written out at each site, so the button and the action could disagree.
