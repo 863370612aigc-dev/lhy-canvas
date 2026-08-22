@@ -27,6 +27,7 @@ describe("storyboard video expansion plan", () => {
     expect(plan.entries).toEqual([
       {
         shotId: "shot-1",
+        shotIndex: 0,
         imageNodeId: "image-1",
         action: "create",
         prompt: "镜头：开场\n画面：城市清晨",
@@ -35,6 +36,18 @@ describe("storyboard video expansion plan", () => {
       },
     ])
     expect(plan.skippedShotIds).toEqual([])
+  })
+
+  it("carries the shot index so a skipped shot does not renumber the rest", () => {
+    // Numbering off the surviving entries would label shots 1 and 3 as
+    // "01" and "02", detaching video names from the storyboard.
+    const plan = planStoryboardVideoExpansion([
+      source({ shotId: "s1", shotIndex: 0, imageNodeId: "image-1" }),
+      source({ shotId: "s2", shotIndex: 1, imageNodeId: "image-2", hasGeneratedImage: false }),
+      source({ shotId: "s3", shotIndex: 2, imageNodeId: "image-3" }),
+    ])
+
+    expect(plan.entries.map((entry) => entry.shotIndex)).toEqual([0, 2])
   })
 
   it("skips a shot whose image has not generated yet", () => {

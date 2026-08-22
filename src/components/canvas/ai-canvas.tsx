@@ -505,7 +505,7 @@ function expandStoryboardImagesToVideoNodes(editor: Editor, scriptShapeId: TLSha
   let adjustedCount = 0
 
   editor.markHistoryStoppingPoint("expand-storyboard-videos")
-  plan.entries.forEach((entry, index) => {
+  plan.entries.forEach((entry) => {
     if (entry.durationAdjusted) adjustedCount += 1
     let targetId: TLShapeId
 
@@ -547,7 +547,7 @@ function expandStoryboardImagesToVideoNodes(editor: Editor, scriptShapeId: TLSha
         props: {
           w: STORYBOARD_VIDEO_WIDTH,
           h: STORYBOARD_VIDEO_HEIGHT,
-          name: `分镜视频 ${String(index + 1).padStart(2, "0")}`,
+          name: `分镜视频 ${String(entry.shotIndex + 1).padStart(2, "0")}`,
         },
         meta: {
           kind: "video-node",

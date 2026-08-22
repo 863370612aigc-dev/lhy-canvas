@@ -27,6 +27,8 @@ export type StoryboardVideoSource = {
 
 export type StoryboardVideoPlanEntry = {
   readonly shotId: string
+  /** The shot's own index, so skipped shots never renumber the survivors. */
+  readonly shotIndex: number
   readonly imageNodeId: string
   readonly action: "create" | "update"
   readonly videoNodeId?: string
@@ -70,6 +72,7 @@ export function planStoryboardVideoExpansion(
 
     entries.push({
       shotId: source.shotId,
+      shotIndex: source.shotIndex,
       imageNodeId: source.imageNodeId,
       action: source.existingVideoNodeId ? "update" : "create",
       ...(source.existingVideoNodeId ? { videoNodeId: source.existingVideoNodeId } : {}),
