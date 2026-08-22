@@ -151,7 +151,12 @@ import {
   type ImageGenerationSettings,
   type ImageQuality,
 } from "@/lib/canvas/image-generation-settings"
-import { getWorkflowPresetPlacement } from "@/lib/canvas/workflow-presets"
+import {
+  getWorkflowPresetPlacement,
+  getWorkflowPresetSpec,
+  resolveWorkflowPresetLink,
+  type WorkflowPreset,
+} from "@/lib/canvas/workflow-presets"
 import {
   planStoryboardVideoExpansion,
   type StoryboardVideoSource,
@@ -1722,21 +1727,41 @@ function focusCreatedWorkflow(
   }, 240)
 }
 
-function createTextToVideoWorkflow(editor: Editor, textNodeId: TLShapeId) {
+/**
+ * Apply a workflow preset: create its node, link it, and focus whichever node
+ * the user types into next. Every decision that differs between presets —
+ * node kind, placement direction, link direction, focus — comes from
+ * `workflow-presets.ts`; this function only carries them out.
+ */
+function createWorkflowPreset(
+  editor: Editor,
+  textNodeId: TLShapeId,
+  preset: WorkflowPreset
+) {
   const bounds = editor.getShapePageBounds(textNodeId)
   if (!bounds) return
+  const spec = getWorkflowPresetSpec(preset)
   const config = readApiConfigFromSession()
-  const planned = getWorkflowPresetPlacement("text-to-video", toBounds(bounds)).target
-  const placement = placeRootCanvasNode(editor, planned, {
-    direction: "right",
-    margin: 64,
-    excludedIds: new Set([textNodeId]),
+  const createdId = createShapeId()
+  const link = resolveWorkflowPresetLink(preset, {
+    existingNodeId: textNodeId,
+    createdNodeId: createdId,
   })
-  const videoId = createShapeId()
+  // The created node sits on whichever end of the link is not the text node.
+  const slots = getWorkflowPresetPlacement(preset, toBounds(bounds))
+  const placement = placeRootCanvasNode(
+    editor,
+    link.targetNodeId === createdId ? slots.target : slots.source,
+    {
+      direction: spec.placementDirection,
+      margin: spec.placementMargin,
+      excludedIds: new Set([textNodeId]),
+    }
+  )
 
-  editor.markHistoryStoppingPoint("create-text-to-video-workflow")
+  editor.markHistoryStoppingPoint(`create-${preset}-workflow`)
   editor.createShape({
-    id: videoId,
+    id: createdId,
     type: "frame",
     parentId: editor.getCurrentPageId(),
     x: placement.x,
@@ -1744,75 +1769,56 @@ function createTextToVideoWorkflow(editor: Editor, textNodeId: TLShapeId) {
     props: {
       w: placement.w,
       h: placement.h,
-      name: VIDEO_CANVAS_NAME,
+      name: spec.createdNodeKind === "video-node" ? VIDEO_CANVAS_NAME : IMAGE_CANVAS_NAME,
+      ...(spec.createdNodeKind === "image-holder" ? { color: "blue" as const } : {}),
     },
-    meta: {
-      kind: "video-node",
-      asuiNode: "video-node",
-      asuiMetaVersion: ASUI_META_VERSION,
-      status: "draft",
-      creationMode: "text-to-video-preset",
-      modelId: config.videoModel,
-      prompt: "",
-    },
+    meta: spec.createdNodeKind === "video-node"
+      ? {
+          kind: "video-node",
+          asuiNode: "video-node",
+          asuiMetaVersion: ASUI_META_VERSION,
+          status: "draft",
+          creationMode: spec.creationMode,
+          modelId: config.videoModel,
+          prompt: "",
+        }
+      : {
+          kind: "image-holder",
+          asuiNode: "image-holder",
+          asuiMetaVersion: ASUI_META_VERSION,
+          size: { width: placement.w, height: placement.h },
+          sizePreset: "custom",
+          layoutMode: "manual",
+          modelId: config.model,
+          prompt: "",
+          creationMode: spec.creationMode,
+        },
   })
 
   try {
     setTextNodeWritingMode(editor, textNodeId)
-    connectCanvasDataShapes(editor, textNodeId, videoId)
-    focusCreatedWorkflow(editor, [textNodeId, videoId], videoId)
+    connectCanvasDataShapes(
+      editor,
+      link.sourceNodeId as TLShapeId,
+      link.targetNodeId as TLShapeId
+    )
+    focusCreatedWorkflow(
+      editor,
+      [textNodeId, createdId],
+      spec.focus === "created" ? createdId : textNodeId
+    )
   } catch (error) {
-    editor.deleteShape(videoId)
-    console.warn("Failed to create text-to-video workflow", error)
+    editor.deleteShape(createdId)
+    console.warn(`Failed to create ${preset} workflow`, error)
   }
 }
 
+function createTextToVideoWorkflow(editor: Editor, textNodeId: TLShapeId) {
+  createWorkflowPreset(editor, textNodeId, "text-to-video")
+}
+
 function createImageToPromptWorkflow(editor: Editor, textNodeId: TLShapeId) {
-  const bounds = editor.getShapePageBounds(textNodeId)
-  if (!bounds) return
-  const config = readApiConfigFromSession()
-  const planned = getWorkflowPresetPlacement("image-to-prompt", toBounds(bounds)).source
-  const placement = placeRootCanvasNode(editor, planned, {
-    direction: "left",
-    margin: 64,
-    excludedIds: new Set([textNodeId]),
-  })
-  const imageId = createShapeId()
-
-  editor.markHistoryStoppingPoint("create-image-to-prompt-workflow")
-  editor.createShape({
-    id: imageId,
-    type: "frame",
-    parentId: editor.getCurrentPageId(),
-    x: placement.x,
-    y: placement.y,
-    props: {
-      w: placement.w,
-      h: placement.h,
-      name: IMAGE_CANVAS_NAME,
-      color: "blue",
-    },
-    meta: {
-      kind: "image-holder",
-      asuiNode: "image-holder",
-      asuiMetaVersion: ASUI_META_VERSION,
-      size: { width: placement.w, height: placement.h },
-      sizePreset: "custom",
-      layoutMode: "manual",
-      modelId: config.model,
-      prompt: "",
-      creationMode: "image-to-prompt-preset",
-    },
-  })
-
-  try {
-    setTextNodeWritingMode(editor, textNodeId)
-    connectCanvasDataShapes(editor, imageId, textNodeId)
-    focusCreatedWorkflow(editor, [imageId, textNodeId], textNodeId)
-  } catch (error) {
-    editor.deleteShape(imageId)
-    console.warn("Failed to create image-to-prompt workflow", error)
-  }
+  createWorkflowPreset(editor, textNodeId, "image-to-prompt")
 }
 
 function migrateLegacyCanvasDataInputs(editor: Editor) {

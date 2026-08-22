@@ -36,7 +36,7 @@
 - [x] `expandStoryboardImagesToVideoNodes` → `storyboard-video-plan.ts`
 - [x] `expandScriptNodeToImageNodes` → `storyboard-image-plan.ts`
 - [x] 共享规则收敛到 `storyboard-expansion-rules.ts`：手改优先（`resolveExpansionPrompt`）与按镜头编号（`storyboardNodeLabel`）各只保留一处定义
-- [ ] 下一批候选：`createTextToVideoWorkflow` / `createImageToPromptWorkflow` 的放置与连线决策
+- [x] `createTextToVideoWorkflow` / `createImageToPromptWorkflow` → `workflow-presets.ts` 增加 `getWorkflowPresetSpec()` 与 `resolveWorkflowPresetLink()`；两个函数合并为一个由 spec 驱动的 `createWorkflowPreset()`。连线方向是这里最容易写反的决策——两个预设方向相反（text-to-video 是文本→视频，image-to-prompt 是图片→文本），接反会让文本节点给自己喂空提示词，现在由测试锁住。
 - [ ] 更远：生成、批注、切图、持久化各自的编排层
 
-注意：抽离**不以减少 `ai-canvas.tsx` 行数为目标**（本轮它反而 8447 → 8466，因为构造快照需要代码）。目标是让决策逻辑可测；留在文件里的应当只剩难以写错的 editor 调用。
+注意：抽离**不以减少 `ai-canvas.tsx` 行数为目标**（8447 → 8466 → 8472，构造快照与 spec 分支都要代码）。目标是让决策逻辑可测；留在文件里的应当只剩难以写错的 editor 调用。
