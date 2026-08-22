@@ -37,6 +37,7 @@
 - [x] `expandScriptNodeToImageNodes` → `storyboard-image-plan.ts`
 - [x] 共享规则收敛到 `storyboard-expansion-rules.ts`：手改优先（`resolveExpansionPrompt`）与按镜头编号（`storyboardNodeLabel`）各只保留一处定义
 - [x] `createTextToVideoWorkflow` / `createImageToPromptWorkflow` → `workflow-presets.ts` 增加 `getWorkflowPresetSpec()` 与 `resolveWorkflowPresetLink()`；两个函数合并为一个由 spec 驱动的 `createWorkflowPreset()`。连线方向是这里最容易写反的决策——两个预设方向相反（text-to-video 是文本→视频，image-to-prompt 是图片→文本），接反会让文本节点给自己喂空提示词，现在由测试锁住。
-- [ ] 更远：生成、批注、切图、持久化各自的编排层
+- [x] 生成前置判断 → `generation-readiness.ts` 增加 `resolveGenerationGate()`。原先「能不能生成」有 4 处独立实现（生成面板 `canSubmit`、`fillHolder` 的节点态与传输态两处、视频路径一处），「上游引用缺失」这句话在 7 处写死。其中视频路径的 `isResumableTask` 绕过规则（服务商已受理的任务即使上游断了也要允许恢复，否则结果被弃置）此前完全没有测试，现已固化。
+- [ ] 更远：生成结果写回、批注、切图、持久化各自的编排层
 
 注意：抽离**不以减少 `ai-canvas.tsx` 行数为目标**（8447 → 8466 → 8472，构造快照与 spec 分支都要代码）。目标是让决策逻辑可测；留在文件里的应当只剩难以写错的 editor 调用。

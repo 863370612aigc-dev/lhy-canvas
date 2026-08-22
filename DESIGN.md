@@ -183,6 +183,13 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 - **Pending vs missing**: a deleted upstream node is `missing` — the link is broken, the composer shows the error-red notice and generation is blocked. An upstream node that still exists but holds no media yet is *pending*: the composer shows an amber `is-pending` notice naming how many upstream nodes will be skipped, and generation stays enabled. Connect-then-generate is the normal authoring order — workflow presets create and connect nodes before any of them have output — so treating pending as missing would deadlock that flow. `missing` takes precedence when both apply.
 - **Transfer contract**: text and media edges resolve through one contract in `data-transfer.ts`. `resolveCanvasPromptTransfer()` joins upstream text ahead of the local prompt; `resolveCanvasMediaTransfer()` returns upstream image/video references. Both combine per-edge states with the same precedence — any `missing` wins, then any `stale`, otherwise `fresh`. A stale source still contributes its latest payload so a rerun uses current data. A source whose payload cannot be resolved — the upstream node was deleted, or holds no media yet — is reported in `missingSourceNodeIds` rather than dropped, so a broken reference surfaces instead of silently shrinking the reference set. Reference labels (`上游图片 N` / `上游视频 N`) are numbered per media kind by this module, not by call sites.
 
+### Generation gate
+
+- **One decision**: `resolveGenerationGate()` decides whether a node may generate, and both the composer's submit button and the generation calls read it. They previously decided this separately, with the upstream-missing text written out at each site, so the button and the action could disagree.
+- **Order**: a run already in progress blocks first; then a task the provider has already accepted is allowed through; then a missing upstream blocks; then a missing prompt blocks.
+- **Resumable tasks**: a video task the provider accepted resumes even when its upstream link has since broken — the work is in flight and paid for, and refusing to poll it would strand the result. It still yields to a run currently in progress.
+- **Stale generates**: only `missing` blocks. Stale reruns with the latest upstream value.
+
 ### Storyboard expansion
 
 - **Chain**: 文本 → 脚本 → 分镜 → 图片 → 视频. The script node owns three actions: `从上游取用` replaces the story text with the connected text node's content, `展开到画布` creates one image node per shot, and `生成分镜视频` turns each generated storyboard image into a video node fed by that image.

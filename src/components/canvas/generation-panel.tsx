@@ -17,6 +17,10 @@ import { Textarea } from "@/components/ui/textarea"
 import { API_CONFIG_CHANGED_EVENT, readApiConfigFromSession } from "@/lib/canvas/api-config"
 import type { CanvasDataState } from "@/lib/canvas/data-graph"
 import {
+  UPSTREAM_MISSING_MESSAGE,
+  resolveGenerationGate,
+} from "@/lib/canvas/generation-readiness"
+import {
   DEFAULT_IMAGE_GENERATION_SETTINGS,
   normalizeImageGenerationSettings,
   type ImageGenerationSettings,
@@ -132,12 +136,13 @@ export function GenerationPanel({
   const footerLabel = showVideoStatus ? statusDetail : truncateModelLabel(activeModel)
   const visibleReferenceImages = [...lockedReferenceImages, ...referenceImages]
   const serviceText = cutoutService?.running ? "抠图已启用" : "抠图未启动"
-  const canSubmit = Boolean(
-    (selectedHolder || isVideoMode) &&
-      (prompt.trim() || hasResolvedPrompt) &&
-      dataState !== "missing" &&
-      !isBusy
-  )
+  const canSubmit =
+    Boolean(selectedHolder || isVideoMode) &&
+    resolveGenerationGate({
+      nodeDataState: dataState,
+      hasUsablePrompt: Boolean(prompt.trim() || hasResolvedPrompt),
+      isBusy,
+    }).allowed
 
   useEffect(() => {
     if (!isPromptExpanded) return
@@ -305,9 +310,9 @@ export function GenerationPanel({
             <p
               className="generation-panel-status-message is-missing"
               role="status"
-              aria-label="上游引用缺失，请重新连接后生成"
+              aria-label={UPSTREAM_MISSING_MESSAGE}
             >
-              上游引用缺失，请重新连接后生成
+              {UPSTREAM_MISSING_MESSAGE}
             </p>
           ) : pendingReferenceCount > 0 ? (
             <p

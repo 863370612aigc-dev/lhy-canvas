@@ -164,7 +164,10 @@ import {
 import { resolveScriptSourcePull } from "@/lib/canvas/script-source-pull"
 import { planStoryboardImageExpansion } from "@/lib/canvas/storyboard-image-plan"
 import { storyboardNodeLabel } from "@/lib/canvas/storyboard-expansion-rules"
-import { hasUsableCanvasTextPrompt } from "@/lib/canvas/generation-readiness"
+import {
+  hasUsableCanvasTextPrompt,
+  resolveGenerationGate,
+} from "@/lib/canvas/generation-readiness"
 import {
   boundedAutoFocusZoom,
   generationPanelScaleForZoom,
@@ -6475,11 +6478,19 @@ export function AiCanvas() {
     const bounds = editor.getShapePageBounds(holderId)
     if (!bounds) return
 
-    if (getEffectiveCanvasDataNodeState(editor, holderId) === "missing") {
-      const message = "上游引用缺失，请重新连接后生成"
+    const promptTransfer = resolveCanvasPromptTransfer(
+      prompt,
+      getCanvasDataTextInputs(editor, holderId)
+    )
+    const gate = resolveGenerationGate({
+      nodeDataState: getEffectiveCanvasDataNodeState(editor, holderId),
+      transferState: promptTransfer.state,
+      hasUsablePrompt: hasUsableCanvasTextPrompt([promptTransfer.prompt]),
+    })
+    if (!gate.allowed) {
       setStatus("error")
-      setStatusDetail(message)
-      setToastMessage(message)
+      setStatusDetail(gate.message)
+      setToastMessage(gate.message)
       return
     }
 
@@ -6488,17 +6499,6 @@ export function AiCanvas() {
     setStatusDetail("")
     try {
       const imageBounds = toBounds(bounds)
-      const promptTransfer = resolveCanvasPromptTransfer(
-        prompt,
-        getCanvasDataTextInputs(editor, holderId)
-      )
-      if (promptTransfer.state === "missing") {
-        setStatus("error")
-        setStatusDetail("上游引用缺失，请重新连接后生成")
-        setToastMessage("上游引用缺失，请重新连接后生成")
-        clearGenerationOverlay()
-        return
-      }
       const effectivePrompt = promptTransfer.prompt
       const requestSize = imageDimensionsForSettings(imageGenerationSettings)
       const generatedVersions: ImageVersion[] = []
@@ -7620,11 +7620,16 @@ export function AiCanvas() {
     const isResumableTask =
       Boolean(existingTaskId) &&
       (currentMeta.status === "video-task-created" || currentMeta.status === "generating-video")
-    if (!isResumableTask && getEffectiveCanvasDataNodeState(editor, videoShape.id) === "missing") {
-      const message = "上游引用缺失，请重新连接后生成"
+    const videoGate = resolveGenerationGate({
+      nodeDataState: getEffectiveCanvasDataNodeState(editor, videoShape.id),
+      // The video path resolves its prompt below, after the resumable branch.
+      hasUsablePrompt: true,
+      isResumableTask,
+    })
+    if (!videoGate.allowed) {
       setStatus("error")
-      setStatusDetail(message)
-      setToastMessage(message)
+      setStatusDetail(videoGate.message)
+      setToastMessage(videoGate.message)
       return
     }
     const activeDurationSeconds =
