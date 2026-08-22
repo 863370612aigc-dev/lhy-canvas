@@ -183,6 +183,14 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 - **Pending vs missing**: a deleted upstream node is `missing` — the link is broken, the composer shows the error-red notice and generation is blocked. An upstream node that still exists but holds no media yet is *pending*: the composer shows an amber `is-pending` notice naming how many upstream nodes will be skipped, and generation stays enabled. Connect-then-generate is the normal authoring order — workflow presets create and connect nodes before any of them have output — so treating pending as missing would deadlock that flow. `missing` takes precedence when both apply.
 - **Transfer contract**: text and media edges resolve through one contract in `data-transfer.ts`. `resolveCanvasPromptTransfer()` joins upstream text ahead of the local prompt; `resolveCanvasMediaTransfer()` returns upstream image/video references. Both combine per-edge states with the same precedence — any `missing` wins, then any `stale`, otherwise `fresh`. A stale source still contributes its latest payload so a rerun uses current data. A source whose payload cannot be resolved — the upstream node was deleted, or holds no media yet — is reported in `missingSourceNodeIds` rather than dropped, so a broken reference surfaces instead of silently shrinking the reference set. Reference labels (`上游图片 N` / `上游视频 N`) are numbered per media kind by this module, not by call sites.
 
+### Storyboard expansion
+
+- **Chain**: 文本 → 脚本 → 分镜 → 图片 → 视频. The script node owns the two expansion actions: `展开到画布` creates one image node per shot, and `生成分镜视频` turns each generated storyboard image into a video node fed by that image.
+- **Re-runnable**: both expansions reuse the nodes they already created, matched by `storyboardShotId` plus `storyboardSourceNodeId`. A prompt the user edited by hand (`promptSource: "manual"`) survives a re-run; a storyboard-authored prompt follows the shot text, so editing the script propagates down the chain.
+- **Duration**: a shot may be 1-60s, but video generation accepts 4-15s. `planStoryboardVideoExpansion()` clamps into that range and flags each adjustment so the toast can report how many shots moved.
+- **Skipping**: a shot whose image has not generated yet produces no video node — image-to-video needs a real frame. Skipped shots are counted in the toast rather than dropped silently, matching the pending-not-missing rule above.
+- **Layout**: each storyboard video is placed below its source image through `findNonOverlappingNodePlacement()`, so a re-run never stacks nodes on top of existing ones.
+
 ### Add-node menu
 
 - **Structure**: compact popover grouped by available node kinds.

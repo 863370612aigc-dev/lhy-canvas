@@ -17,6 +17,8 @@ type ScriptNodeCardProps = {
   onUpdateShot: (shotId: string, patch: Partial<Omit<StoryboardShot, "id">>) => void
   onRemoveShot: (shotId: string) => void
   onExpand: () => void
+  /** Closes the chain: turns generated storyboard images into video nodes. */
+  onExpandVideos?: () => void
   onResize?: (delta: CanvasNodeResizeDelta) => void
 }
 
@@ -29,6 +31,7 @@ export function ScriptNodeCard({
   onUpdateShot,
   onRemoveShot,
   onExpand,
+  onExpandVideos,
   onResize,
 }: ScriptNodeCardProps) {
   const sourceId = `script-node-source-${useId()}`
@@ -142,6 +145,14 @@ export function ScriptNodeCard({
           <span>每个镜头会保留脚本引用</span>
           <button data-canvas-node-interactive type="button" disabled={expandableShotCount === 0} onClick={onExpand}>
             展开到画布
+          </button>
+          <button
+            data-canvas-node-interactive
+            type="button"
+            disabled={expandableShotCount === 0}
+            onClick={onExpandVideos}
+          >
+            生成分镜视频
           </button>
         </div>
       }

@@ -18,4 +18,11 @@
 - [x] 区分 pending 与 missing：上游被删 → `missing` → 红色提示并阻断生成；上游还在但尚无媒体 → `pendingSourceNodeIds` → 琥珀色提示「N 个上游节点尚未生成，将不带这些引用生成」，**不阻断**。决策理由：工作流预设先建节点再连线、最后才生成，把 pending 当作 missing 会直接锁死主创作流程。两者同时成立时 missing 优先。
 - [ ] 真机验收：改上游图片 → 下游变 stale；删上游图片 → 下游变 missing 且阻断生成。
 
-完成以上剩余项后再进入第 3 步“主生产链”。
+第 3 步“主生产链”进度：
+
+- [x] 脚本 → 分镜（`onSplit` → `createStoryboardShotsFromText()`）。
+- [x] 分镜 → 图片（`展开到画布` → `expandScriptNodeToImageNodes()`）。
+- [x] 图片 → 视频（`生成分镜视频` → `expandStoryboardImagesToVideoNodes()`）：链路最后一环打通。纯规则在 `storyboard-video-plan.ts`，含镜头时长 1-60s 到视频 4-15s 的钳制与调整计数、未出图分镜的跳过统计、手改 prompt 在重跑时的保留。
+- [ ] 文本 → 脚本：脚本节点的 `scriptSourceText` 目前只能手输，上游文本节点的内容不会自动流入。需要决定是自动灌入还是提供一个「从上游取用」动作。
+- [ ] 每一步「可单独修改和重跑」的完整验收：改中间任一环 → 下游变 stale → 单独重跑该环。
+- [ ] 真机验收整条链路。

@@ -152,6 +152,10 @@ import {
   type ImageQuality,
 } from "@/lib/canvas/image-generation-settings"
 import { getWorkflowPresetPlacement } from "@/lib/canvas/workflow-presets"
+import {
+  planStoryboardVideoExpansion,
+  type StoryboardVideoSource,
+} from "@/lib/canvas/storyboard-video-plan"
 import { hasUsableCanvasTextPrompt } from "@/lib/canvas/generation-readiness"
 import {
   boundedAutoFocusZoom,
@@ -427,6 +431,165 @@ function expandScriptNodeToImageNodes(editor: Editor, scriptShapeId: TLShapeId) 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(STORYBOARD_EXPANDED_EVENT, {
       detail: { total: targetIds.length, created: createdCount },
+    }))
+  }
+}
+
+const STORYBOARD_VIDEO_WIDTH = 480
+const STORYBOARD_VIDEO_HEIGHT = 270
+const STORYBOARD_VIDEO_EXPANDED_EVENT = "asui:storyboard-video-expanded"
+
+/**
+ * Close the production chain: turn each generated storyboard image into a
+ * video node fed by that image. Mirrors expandScriptNodeToImageNodes, so a
+ * re-run reuses existing video nodes and keeps hand-edited prompts.
+ */
+function expandStoryboardImagesToVideoNodes(editor: Editor, scriptShapeId: TLShapeId) {
+  const scriptShape = editor.getShape(scriptShapeId)
+  if (!scriptShape || !isScriptNodeShape(scriptShape)) return
+
+  const shotById = new Map(
+    parseStoryboardShots(shapeMeta(scriptShape).storyboardShots).map((shot) => [shot.id, shot])
+  )
+  if (shotById.size === 0) return
+
+  const pageShapes = editor.getCurrentPageShapes()
+  const existingVideoByShotId = new Map(
+    pageShapes.flatMap((candidate) => {
+      const meta = shapeMeta(candidate)
+      return isVideoNodeShape(candidate) &&
+        meta.storyboardSourceNodeId === scriptShapeId &&
+        typeof meta.storyboardShotId === "string"
+        ? [[meta.storyboardShotId, candidate] as const]
+        : []
+    })
+  )
+
+  const sources = pageShapes.flatMap<StoryboardVideoSource>((candidate) => {
+    const meta = shapeMeta(candidate)
+    if (!isImageHolderShape(candidate) || meta.storyboardSourceNodeId !== scriptShapeId) return []
+    const shotId = getStringMetaValue(meta, "storyboardShotId")
+    const shot = shotId ? shotById.get(shotId) : undefined
+    if (!shot) return []
+    const existingVideo = existingVideoByShotId.get(shot.id)
+    const existingVideoMeta = existingVideo ? shapeMeta(existingVideo) : null
+    return [{
+      shotId: shot.id,
+      shotIndex: typeof meta.storyboardShotIndex === "number" ? meta.storyboardShotIndex : 0,
+      shotTitle: shot.title,
+      prompt: buildStoryboardShotPrompt(shot),
+      shotDurationSeconds: shot.durationSeconds,
+      imageNodeId: candidate.id,
+      hasGeneratedImage: Boolean(
+        getLatestImageShapeIdFromHolder(editor, candidate.id as TLShapeId)
+      ),
+      ...(existingVideo ? { existingVideoNodeId: existingVideo.id } : {}),
+      ...(existingVideoMeta
+        ? {
+            existingPromptIsManual: existingVideoMeta.promptSource === "manual",
+            existingPrompt: getStringMetaValue(existingVideoMeta, "prompt") ?? "",
+          }
+        : {}),
+    }]
+  })
+
+  const plan = planStoryboardVideoExpansion(sources)
+  if (plan.entries.length === 0 && plan.skippedShotIds.length === 0) return
+
+  const config = readApiConfigFromSession()
+  const obstacles = getRootCanvasObstacles(editor, new Set([scriptShapeId]))
+  const targetIds: TLShapeId[] = []
+  let createdCount = 0
+  let adjustedCount = 0
+
+  editor.markHistoryStoppingPoint("expand-storyboard-videos")
+  plan.entries.forEach((entry, index) => {
+    if (entry.durationAdjusted) adjustedCount += 1
+    let targetId: TLShapeId
+
+    if (entry.action === "update" && entry.videoNodeId) {
+      targetId = entry.videoNodeId as TLShapeId
+      const existing = editor.getShape(targetId)
+      if (!existing) return
+      editor.updateShape({
+        id: existing.id,
+        type: existing.type,
+        meta: {
+          ...shapeMeta(existing),
+          prompt: entry.prompt,
+          storyboardPrompt: entry.prompt,
+          videoDurationSeconds: entry.durationSeconds,
+        },
+      })
+    } else {
+      const imageBounds = editor.getShapePageBounds(entry.imageNodeId as TLShapeId)
+      if (!imageBounds) return
+      targetId = createShapeId()
+      createdCount += 1
+      const placement = findNonOverlappingNodePlacement({
+        desired: {
+          x: imageBounds.x,
+          y: imageBounds.y + imageBounds.h + STORYBOARD_IMAGE_GAP,
+          w: STORYBOARD_VIDEO_WIDTH,
+          h: STORYBOARD_VIDEO_HEIGHT,
+        },
+        obstacles,
+        margin: STORYBOARD_IMAGE_GAP,
+      })
+      editor.createShape({
+        id: targetId,
+        type: "frame",
+        parentId: editor.getCurrentPageId(),
+        x: placement.x,
+        y: placement.y,
+        props: {
+          w: STORYBOARD_VIDEO_WIDTH,
+          h: STORYBOARD_VIDEO_HEIGHT,
+          name: `分镜视频 ${String(index + 1).padStart(2, "0")}`,
+        },
+        meta: {
+          kind: "video-node",
+          asuiNode: "video-node",
+          asuiMetaVersion: ASUI_META_VERSION,
+          status: "draft",
+          creationMode: "storyboard-video-expansion",
+          modelId: config.videoModel,
+          prompt: entry.prompt,
+          promptSource: "storyboard",
+          storyboardPrompt: entry.prompt,
+          storyboardSourceNodeId: scriptShapeId,
+          storyboardShotId: entry.shotId,
+          videoDurationSeconds: entry.durationSeconds,
+        },
+      })
+      obstacles.push(placement)
+    }
+
+    const targetShape = editor.getShape(targetId)
+    const alreadyConnected = targetShape
+      ? parseCanvasDataInputs(shapeMeta(targetShape)).some(
+          (edge) => edge.sourceNodeId === entry.imageNodeId
+        )
+      : false
+    if (!alreadyConnected) {
+      try {
+        connectCanvasDataShapes(editor, entry.imageNodeId as TLShapeId, targetId)
+      } catch (error) {
+        console.warn("Failed to connect storyboard image to video node", error)
+      }
+    }
+    targetIds.push(targetId)
+  })
+
+  if (targetIds.length > 0) editor.select(...targetIds)
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(STORYBOARD_VIDEO_EXPANDED_EVENT, {
+      detail: {
+        total: targetIds.length,
+        created: createdCount,
+        skipped: plan.skippedShotIds.length,
+        adjusted: adjustedCount,
+      },
     }))
   }
 }
@@ -744,6 +907,7 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
                 shots.filter((shot) => shot.id !== shotId)
               )}
               onExpand={() => expandScriptNodeToImageNodes(this.editor, shape.id)}
+              onExpandVideos={() => expandStoryboardImagesToVideoNodes(this.editor, shape.id)}
               onResize={(delta) => {
                 const next = resizeCanvasNodeSize({
                   kind: "script",
@@ -3771,8 +3935,32 @@ export function AiCanvas() {
       const editor = editorRef.current
       if (editor) setDataNodeLinks(getCanvasDataNodeLinks(editor))
     }
+    const handleStoryboardVideoExpanded = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        total?: number
+        created?: number
+        skipped?: number
+        adjusted?: number
+      }>).detail
+      const total = detail?.total ?? 0
+      const created = detail?.created ?? 0
+      const skipped = detail?.skipped ?? 0
+      const adjusted = detail?.adjusted ?? 0
+      const notes = [
+        created > 0 ? `已生成 ${created} 个新视频节点` : `已同步 ${total} 个视频节点`,
+        skipped > 0 ? `${skipped} 个分镜图片尚未生成，已跳过` : "",
+        adjusted > 0 ? `${adjusted} 个镜头时长已调整到 4-15 秒` : "",
+      ].filter(Boolean)
+      setToastMessage(notes.join("；"))
+      const editor = editorRef.current
+      if (editor) setDataNodeLinks(getCanvasDataNodeLinks(editor))
+    }
     window.addEventListener(STORYBOARD_EXPANDED_EVENT, handleStoryboardExpanded)
-    return () => window.removeEventListener(STORYBOARD_EXPANDED_EVENT, handleStoryboardExpanded)
+    window.addEventListener(STORYBOARD_VIDEO_EXPANDED_EVENT, handleStoryboardVideoExpanded)
+    return () => {
+      window.removeEventListener(STORYBOARD_EXPANDED_EVENT, handleStoryboardExpanded)
+      window.removeEventListener(STORYBOARD_VIDEO_EXPANDED_EVENT, handleStoryboardVideoExpanded)
+    }
   }, [])
 
   useEffect(() => {

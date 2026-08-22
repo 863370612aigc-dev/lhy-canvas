@@ -88,6 +88,28 @@ describe("ScriptNodeCard", () => {
     expect(screen.getByText("先写故事，再拆成可执行镜头")).toBeTruthy()
     expect(screen.getByRole("button", { name: "拆成分镜" }).hasAttribute("disabled")).toBe(true)
     expect(screen.getByRole("button", { name: "展开到画布" }).hasAttribute("disabled")).toBe(true)
+    expect(screen.getByRole("button", { name: "生成分镜视频" }).hasAttribute("disabled")).toBe(true)
+  })
+
+  it("closes the chain with a storyboard-to-video action", async () => {
+    const user = userEvent.setup()
+    const onExpandVideos = vi.fn()
+    render(
+      <ScriptNodeCard
+        sourceText="开场"
+        shots={shots}
+        onSourceTextChange={vi.fn()}
+        onSplit={vi.fn()}
+        onAddShot={vi.fn()}
+        onUpdateShot={vi.fn()}
+        onRemoveShot={vi.fn()}
+        onExpand={vi.fn()}
+        onExpandVideos={onExpandVideos}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "生成分镜视频" }))
+    expect(onExpandVideos).toHaveBeenCalledTimes(1)
   })
 
   it("reports source edits and storyboard actions", async () => {
