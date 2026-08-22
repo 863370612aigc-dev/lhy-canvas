@@ -28,6 +28,7 @@ describe("storyboard video expansion plan", () => {
       {
         shotId: "shot-1",
         shotIndex: 0,
+        shotTitle: "开场",
         imageNodeId: "image-1",
         action: "create",
         prompt: "镜头：开场\n画面：城市清晨",

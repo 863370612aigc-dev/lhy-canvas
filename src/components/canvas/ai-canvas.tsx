@@ -157,6 +157,8 @@ import {
   type StoryboardVideoSource,
 } from "@/lib/canvas/storyboard-video-plan"
 import { resolveScriptSourcePull } from "@/lib/canvas/script-source-pull"
+import { planStoryboardImageExpansion } from "@/lib/canvas/storyboard-image-plan"
+import { storyboardNodeLabel } from "@/lib/canvas/storyboard-expansion-rules"
 import { hasUsableCanvasTextPrompt } from "@/lib/canvas/generation-readiness"
 import {
   boundedAutoFocusZoom,
@@ -328,10 +330,9 @@ function expandScriptNodeToImageNodes(editor: Editor, scriptShapeId: TLShapeId) 
   const scriptBounds = editor.getShapePageBounds(scriptShapeId)
   if (!scriptShape || !scriptBounds || !isScriptNodeShape(scriptShape)) return
 
-  const shots = parseStoryboardShots(shapeMeta(scriptShape).storyboardShots).filter(
-    (shot) => shot.visual.trim()
-  )
+  const shots = parseStoryboardShots(shapeMeta(scriptShape).storyboardShots)
   if (shots.length === 0) return
+  const shotById = new Map(shots.map((shot) => [shot.id, shot]))
 
   const existingByShotId = new Map(
     editor.getCurrentPageShapes().flatMap((candidate) => {
@@ -343,44 +344,64 @@ function expandScriptNodeToImageNodes(editor: Editor, scriptShapeId: TLShapeId) 
         : []
     })
   )
+
+  const plan = planStoryboardImageExpansion(
+    shots.map((shot, index) => {
+      const existing = existingByShotId.get(shot.id)
+      const existingMeta = existing ? shapeMeta(existing) : null
+      return {
+        shotId: shot.id,
+        shotIndex: index,
+        shotTitle: shot.title,
+        visual: shot.visual,
+        prompt: buildStoryboardShotPrompt(shot),
+        ...(existing ? { existingImageNodeId: existing.id } : {}),
+        ...(existingMeta
+          ? {
+              existingPromptIsManual: existingMeta.promptSource === "manual",
+              existingPrompt: getStringMetaValue(existingMeta, "prompt") ?? "",
+              alreadyConnected: parseCanvasDataInputs(existingMeta).some(
+                (edge) => edge.sourceNodeId === scriptShapeId && edge.targetPortId === "prompt"
+              ),
+            }
+          : {}),
+      }
+    })
+  )
+  if (plan.entries.length === 0) return
+
   const targetIds: TLShapeId[] = []
   const obstacles = getRootCanvasObstacles(editor, new Set([scriptShapeId]))
-  let createdCount = 0
 
   editor.markHistoryStoppingPoint("expand-script-storyboard")
-  shots.forEach((shot, index) => {
-    const prompt = buildStoryboardShotPrompt(shot)
-    const existing = existingByShotId.get(shot.id)
+  plan.entries.forEach((entry) => {
     let targetId: TLShapeId
 
-    if (existing) {
-      targetId = existing.id as TLShapeId
-      const existingMeta = shapeMeta(existing)
+    if (entry.action === "update" && entry.imageNodeId) {
+      targetId = entry.imageNodeId as TLShapeId
+      const existing = editor.getShape(targetId)
+      if (!existing) return
       editor.updateShape({
         id: existing.id,
         type: existing.type,
         meta: {
-          ...existingMeta,
-          prompt:
-            existingMeta.promptSource === "manual" && typeof existingMeta.prompt === "string"
-              ? existingMeta.prompt
-              : prompt,
-          storyboardPrompt: prompt,
-          storyboardShotIndex: index,
-          storyboardShotTitle: shot.title,
+          ...shapeMeta(existing),
+          prompt: entry.prompt,
+          storyboardPrompt: entry.prompt,
+          storyboardShotIndex: entry.shotIndex,
+          storyboardShotTitle: shotById.get(entry.shotId)?.title ?? "",
         },
       })
     } else {
       targetId = createShapeId()
-      createdCount += 1
-      const desiredBounds = {
-        x: scriptBounds.x + scriptBounds.w + 96 + index * (STORYBOARD_IMAGE_WIDTH + STORYBOARD_IMAGE_GAP),
-        y: scriptBounds.y,
-        w: STORYBOARD_IMAGE_WIDTH,
-        h: STORYBOARD_IMAGE_HEIGHT,
-      }
       const placement = findNonOverlappingNodePlacement({
-        desired: desiredBounds,
+        desired: {
+          x: scriptBounds.x + scriptBounds.w + 96 +
+            entry.shotIndex * (STORYBOARD_IMAGE_WIDTH + STORYBOARD_IMAGE_GAP),
+          y: scriptBounds.y,
+          w: STORYBOARD_IMAGE_WIDTH,
+          h: STORYBOARD_IMAGE_HEIGHT,
+        },
         obstacles,
         margin: STORYBOARD_IMAGE_GAP,
       })
@@ -392,7 +413,7 @@ function expandScriptNodeToImageNodes(editor: Editor, scriptShapeId: TLShapeId) 
         props: {
           w: STORYBOARD_IMAGE_WIDTH,
           h: STORYBOARD_IMAGE_HEIGHT,
-          name: `分镜 ${String(index + 1).padStart(2, "0")} · ${shot.title}`,
+          name: entry.nodeName,
           color: "blue",
         },
         meta: {
@@ -404,26 +425,24 @@ function expandScriptNodeToImageNodes(editor: Editor, scriptShapeId: TLShapeId) 
           layoutMode: "storyboard",
           creationMode: "storyboard-expansion",
           modelId: readApiConfigFromSession().model,
-          prompt,
+          prompt: entry.prompt,
           promptSource: "storyboard",
-          storyboardPrompt: prompt,
+          storyboardPrompt: entry.prompt,
           storyboardSourceNodeId: scriptShapeId,
-          storyboardShotId: shot.id,
-          storyboardShotIndex: index,
-          storyboardShotTitle: shot.title,
+          storyboardShotId: entry.shotId,
+          storyboardShotIndex: entry.shotIndex,
+          storyboardShotTitle: shotById.get(entry.shotId)?.title ?? "",
         },
       })
       obstacles.push(placement)
     }
 
-    const targetShape = editor.getShape(targetId)
-    const alreadyConnected = targetShape
-      ? parseCanvasDataInputs(shapeMeta(targetShape)).some(
-          (edge) => edge.sourceNodeId === scriptShapeId && edge.targetPortId === "prompt"
-        )
-      : false
-    if (!alreadyConnected) {
-      connectCanvasDataShapes(editor, scriptShapeId, targetId)
+    if (entry.needsConnection) {
+      try {
+        connectCanvasDataShapes(editor, scriptShapeId, targetId)
+      } catch (error) {
+        console.warn("Failed to connect script node to storyboard image", error)
+      }
     }
     targetIds.push(targetId)
   })
@@ -431,7 +450,7 @@ function expandScriptNodeToImageNodes(editor: Editor, scriptShapeId: TLShapeId) 
   if (targetIds.length > 0) editor.select(...targetIds)
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(STORYBOARD_EXPANDED_EVENT, {
-      detail: { total: targetIds.length, created: createdCount },
+      detail: { total: targetIds.length, created: plan.createdCount },
     }))
   }
 }
@@ -547,7 +566,7 @@ function expandStoryboardImagesToVideoNodes(editor: Editor, scriptShapeId: TLSha
         props: {
           w: STORYBOARD_VIDEO_WIDTH,
           h: STORYBOARD_VIDEO_HEIGHT,
-          name: `分镜视频 ${String(entry.shotIndex + 1).padStart(2, "0")}`,
+          name: storyboardNodeLabel("分镜视频", entry.shotIndex, entry.shotTitle),
         },
         meta: {
           kind: "video-node",

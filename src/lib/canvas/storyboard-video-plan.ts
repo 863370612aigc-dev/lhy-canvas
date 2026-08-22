@@ -1,3 +1,5 @@
+import { resolveExpansionPrompt } from "./storyboard-expansion-rules"
+
 /**
  * Plan the last link of the production chain: storyboard images to video nodes.
  *
@@ -29,6 +31,7 @@ export type StoryboardVideoPlanEntry = {
   readonly shotId: string
   /** The shot's own index, so skipped shots never renumber the survivors. */
   readonly shotIndex: number
+  readonly shotTitle: string
   readonly imageNodeId: string
   readonly action: "create" | "update"
   readonly videoNodeId?: string
@@ -63,16 +66,16 @@ export function planStoryboardVideoExpansion(
     }
 
     const durationSeconds = clampVideoDuration(source.shotDurationSeconds)
-    // A hand-edited prompt survives a re-run; a storyboard-authored one follows
-    // the shot text so editing the script still propagates.
-    const prompt =
-      source.existingPromptIsManual && source.existingPrompt
-        ? source.existingPrompt
-        : source.prompt
+    const prompt = resolveExpansionPrompt({
+      authoredPrompt: source.prompt,
+      existingPrompt: source.existingPrompt,
+      existingPromptIsManual: source.existingPromptIsManual,
+    })
 
     entries.push({
       shotId: source.shotId,
       shotIndex: source.shotIndex,
+      shotTitle: source.shotTitle,
       imageNodeId: source.imageNodeId,
       action: source.existingVideoNodeId ? "update" : "create",
       ...(source.existingVideoNodeId ? { videoNodeId: source.existingVideoNodeId } : {}),

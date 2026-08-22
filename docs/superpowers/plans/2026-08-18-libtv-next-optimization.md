@@ -26,3 +26,17 @@
 - [x] 文本 → 脚本（`从上游取用` → `resolveScriptSourcePull()`）：采用显式取用而非自动灌入，与整条链路「手改优先、显式重跑」的规则一致。取用是替换不是合并（合并会得到两边都不符的中间态，且误操作可撤销），上游为空时绝不覆盖已手写内容，取用后不自动拆分。
 - [ ] 每一步「可单独修改和重跑」的完整验收：改中间任一环 → 下游变 stale → 单独重跑该环。
 - [ ] 真机验收整条链路。
+
+## 可维护性：把编排逻辑抽出 ai-canvas.tsx
+
+背景：`ai-canvas.tsx` 8400+ 行、无测试文件，约占全库源码 10%。同一类「按存活项下标编号」的缺陷已在该文件里出现两次（`ce26736` 跨类型共用循环下标、`0df5688` 跳过分镜后重新编号），两次都靠人眼读代码发现——纯模块测试全绿也拦不住，因为缺陷在胶水层。
+
+做法：不做大重构。每次把一个编排函数改成「读快照 → 返回操作列表」的纯函数，`ai-canvas.tsx` 只保留「把操作应用到 editor」。
+
+- [x] `expandStoryboardImagesToVideoNodes` → `storyboard-video-plan.ts`
+- [x] `expandScriptNodeToImageNodes` → `storyboard-image-plan.ts`
+- [x] 共享规则收敛到 `storyboard-expansion-rules.ts`：手改优先（`resolveExpansionPrompt`）与按镜头编号（`storyboardNodeLabel`）各只保留一处定义
+- [ ] 下一批候选：`createTextToVideoWorkflow` / `createImageToPromptWorkflow` 的放置与连线决策
+- [ ] 更远：生成、批注、切图、持久化各自的编排层
+
+注意：抽离**不以减少 `ai-canvas.tsx` 行数为目标**（本轮它反而 8447 → 8466，因为构造快照需要代码）。目标是让决策逻辑可测；留在文件里的应当只剩难以写错的 editor 调用。
