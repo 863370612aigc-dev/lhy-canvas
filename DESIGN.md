@@ -185,7 +185,8 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 
 ### Storyboard expansion
 
-- **Chain**: 文本 → 脚本 → 分镜 → 图片 → 视频. The script node owns the two expansion actions: `展开到画布` creates one image node per shot, and `生成分镜视频` turns each generated storyboard image into a video node fed by that image.
+- **Chain**: 文本 → 脚本 → 分镜 → 图片 → 视频. The script node owns three actions: `从上游取用` replaces the story text with the connected text node's content, `展开到画布` creates one image node per shot, and `生成分镜视频` turns each generated storyboard image into a video node fed by that image.
+- **Explicit pull**: upstream text never flows into the script source on its own. `从上游取用` is disabled until a connected text node resolves content, and it replaces rather than merges — merging would leave the script matching neither side, and undo covers a mistaken pull. An empty upstream never wipes text the user typed. Pulling does not split: `拆成分镜` stays separate so each link re-runs on its own.
 - **Re-runnable**: both expansions reuse the nodes they already created, matched by `storyboardShotId` plus `storyboardSourceNodeId`. A prompt the user edited by hand (`promptSource: "manual"`) survives a re-run; a storyboard-authored prompt follows the shot text, so editing the script propagates down the chain.
 - **Duration**: a shot may be 1-60s, but video generation accepts 4-15s. `planStoryboardVideoExpansion()` clamps into that range and flags each adjustment so the toast can report how many shots moved.
 - **Skipping**: a shot whose image has not generated yet produces no video node — image-to-video needs a real frame. Skipped shots are counted in the toast rather than dropped silently, matching the pending-not-missing rule above.

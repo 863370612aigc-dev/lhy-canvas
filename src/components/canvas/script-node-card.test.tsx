@@ -91,6 +91,45 @@ describe("ScriptNodeCard", () => {
     expect(screen.getByRole("button", { name: "生成分镜视频" }).hasAttribute("disabled")).toBe(true)
   })
 
+  it("offers an explicit upstream pull only when upstream text is available", async () => {
+    const user = userEvent.setup()
+    const onPullUpstream = vi.fn()
+    const { rerender } = render(
+      <ScriptNodeCard
+        sourceText=""
+        shots={[]}
+        onSourceTextChange={vi.fn()}
+        onSplit={vi.fn()}
+        onAddShot={vi.fn()}
+        onUpdateShot={vi.fn()}
+        onRemoveShot={vi.fn()}
+        onExpand={vi.fn()}
+        hasUpstreamText={false}
+        onPullUpstream={onPullUpstream}
+      />
+    )
+
+    expect(screen.getByRole("button", { name: "从上游取用" }).hasAttribute("disabled")).toBe(true)
+
+    rerender(
+      <ScriptNodeCard
+        sourceText=""
+        shots={[]}
+        onSourceTextChange={vi.fn()}
+        onSplit={vi.fn()}
+        onAddShot={vi.fn()}
+        onUpdateShot={vi.fn()}
+        onRemoveShot={vi.fn()}
+        onExpand={vi.fn()}
+        hasUpstreamText
+        onPullUpstream={onPullUpstream}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "从上游取用" }))
+    expect(onPullUpstream).toHaveBeenCalledTimes(1)
+  })
+
   it("closes the chain with a storyboard-to-video action", async () => {
     const user = userEvent.setup()
     const onExpandVideos = vi.fn()

@@ -156,6 +156,7 @@ import {
   planStoryboardVideoExpansion,
   type StoryboardVideoSource,
 } from "@/lib/canvas/storyboard-video-plan"
+import { resolveScriptSourcePull } from "@/lib/canvas/script-source-pull"
 import { hasUsableCanvasTextPrompt } from "@/lib/canvas/generation-readiness"
 import {
   boundedAutoFocusZoom,
@@ -438,6 +439,7 @@ function expandScriptNodeToImageNodes(editor: Editor, scriptShapeId: TLShapeId) 
 const STORYBOARD_VIDEO_WIDTH = 480
 const STORYBOARD_VIDEO_HEIGHT = 270
 const STORYBOARD_VIDEO_EXPANDED_EVENT = "asui:storyboard-video-expanded"
+const SCRIPT_SOURCE_PULLED_EVENT = "asui:script-source-pulled"
 
 /**
  * Close the production chain: turn each generated storyboard image into a
@@ -850,6 +852,9 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
       const meta = shapeMeta(shape)
       const sourceText = typeof meta.scriptSourceText === "string" ? meta.scriptSourceText : ""
       const shots = parseStoryboardShots(meta.storyboardShots)
+      const upstreamTexts = getCanvasDataTextInputs(this.editor, shape.id).flatMap((input) =>
+        input.value ? [input.value] : []
+      )
       const updateScript = (nextSourceText: string, nextShots: StoryboardShot[]) => {
         const current = this.editor.getShape(shape.id)
         if (!current) return
@@ -908,6 +913,26 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
               )}
               onExpand={() => expandScriptNodeToImageNodes(this.editor, shape.id)}
               onExpandVideos={() => expandStoryboardImagesToVideoNodes(this.editor, shape.id)}
+              hasUpstreamText={upstreamTexts.length > 0}
+              onPullUpstream={() => {
+                const pull = resolveScriptSourcePull({
+                  upstreamTexts,
+                  currentSourceText: sourceText,
+                })
+                if (!pull.changed) {
+                  window.dispatchEvent(new CustomEvent(SCRIPT_SOURCE_PULLED_EVENT, {
+                    detail: { reason: pull.reason },
+                  }))
+                  return
+                }
+                this.editor.markHistoryStoppingPoint("pull-script-source")
+                // Only the source text is replaced; splitting stays a separate
+                // action so each link of the chain re-runs on its own.
+                updateScript(pull.nextSourceText, shots)
+                window.dispatchEvent(new CustomEvent(SCRIPT_SOURCE_PULLED_EVENT, {
+                  detail: { reason: pull.reason },
+                }))
+              }}
               onResize={(delta) => {
                 const next = resizeCanvasNodeSize({
                   kind: "script",
@@ -3955,11 +3980,23 @@ export function AiCanvas() {
       const editor = editorRef.current
       if (editor) setDataNodeLinks(getCanvasDataNodeLinks(editor))
     }
+    const handleScriptSourcePulled = (event: Event) => {
+      const reason = (event as CustomEvent<{ reason?: string }>).detail?.reason
+      setToastMessage(
+        reason === "unchanged"
+          ? "脚本已与上游一致"
+          : reason === "empty"
+            ? "上游暂无可取用的文本"
+            : "已取用上游文本，可继续拆成分镜"
+      )
+    }
     window.addEventListener(STORYBOARD_EXPANDED_EVENT, handleStoryboardExpanded)
     window.addEventListener(STORYBOARD_VIDEO_EXPANDED_EVENT, handleStoryboardVideoExpanded)
+    window.addEventListener(SCRIPT_SOURCE_PULLED_EVENT, handleScriptSourcePulled)
     return () => {
       window.removeEventListener(STORYBOARD_EXPANDED_EVENT, handleStoryboardExpanded)
       window.removeEventListener(STORYBOARD_VIDEO_EXPANDED_EVENT, handleStoryboardVideoExpanded)
+      window.removeEventListener(SCRIPT_SOURCE_PULLED_EVENT, handleScriptSourcePulled)
     }
   }, [])
 

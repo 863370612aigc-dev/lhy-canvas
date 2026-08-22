@@ -1,6 +1,6 @@
 "use client"
 
-import { Clapperboard, Plus, Rows3, Trash2 } from "lucide-react"
+import { ArrowDownToLine, Clapperboard, Plus, Rows3, Trash2 } from "lucide-react"
 import { useId } from "react"
 
 import type { StoryboardShot } from "@/lib/canvas/storyboard"
@@ -19,6 +19,10 @@ type ScriptNodeCardProps = {
   onExpand: () => void
   /** Closes the chain: turns generated storyboard images into video nodes. */
   onExpandVideos?: () => void
+  /** True when a connected upstream text node has resolvable content. */
+  hasUpstreamText?: boolean
+  /** Explicit pull; replaces the script source with the upstream story. */
+  onPullUpstream?: () => void
   onResize?: (delta: CanvasNodeResizeDelta) => void
 }
 
@@ -32,6 +36,8 @@ export function ScriptNodeCard({
   onRemoveShot,
   onExpand,
   onExpandVideos,
+  hasUpstreamText = false,
+  onPullUpstream,
   onResize,
 }: ScriptNodeCardProps) {
   const sourceId = `script-node-source-${useId()}`
@@ -63,6 +69,16 @@ export function ScriptNodeCard({
               onChange={(event) => onSourceTextChange(event.currentTarget.value)}
             />
             <div className="script-node-card__source-actions">
+              <button
+                data-canvas-node-interactive
+                type="button"
+                disabled={!hasUpstreamText}
+                onClick={onPullUpstream}
+                title="用上游文本节点的内容替换故事脚本"
+              >
+                <ArrowDownToLine size={14} />
+                从上游取用
+              </button>
               <button data-canvas-node-interactive type="button" disabled={!sourceText.trim()} onClick={onSplit}>
                 <Rows3 size={14} />
                 {shots.length > 0 ? "重新拆分" : "拆成分镜"}

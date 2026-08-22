@@ -23,6 +23,6 @@
 - [x] 脚本 → 分镜（`onSplit` → `createStoryboardShotsFromText()`）。
 - [x] 分镜 → 图片（`展开到画布` → `expandScriptNodeToImageNodes()`）。
 - [x] 图片 → 视频（`生成分镜视频` → `expandStoryboardImagesToVideoNodes()`）：链路最后一环打通。纯规则在 `storyboard-video-plan.ts`，含镜头时长 1-60s 到视频 4-15s 的钳制与调整计数、未出图分镜的跳过统计、手改 prompt 在重跑时的保留。
-- [ ] 文本 → 脚本：脚本节点的 `scriptSourceText` 目前只能手输，上游文本节点的内容不会自动流入。需要决定是自动灌入还是提供一个「从上游取用」动作。
+- [x] 文本 → 脚本（`从上游取用` → `resolveScriptSourcePull()`）：采用显式取用而非自动灌入，与整条链路「手改优先、显式重跑」的规则一致。取用是替换不是合并（合并会得到两边都不符的中间态，且误操作可撤销），上游为空时绝不覆盖已手写内容，取用后不自动拆分。
 - [ ] 每一步「可单独修改和重跑」的完整验收：改中间任一环 → 下游变 stale → 单独重跑该环。
 - [ ] 真机验收整条链路。
