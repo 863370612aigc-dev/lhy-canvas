@@ -169,6 +169,10 @@ import {
   resolveGenerationGate,
 } from "@/lib/canvas/generation-readiness"
 import {
+  GenerationRequestError,
+  classifyThrownGenerationFailure,
+} from "@/lib/canvas/generation-failure"
+import {
   boundedAutoFocusZoom,
   generationPanelScaleForZoom,
   generationPanelWidthForViewport,
@@ -1168,6 +1172,15 @@ const isCanvasSizePresetId = (value: unknown): value is CanvasSizePresetId =>
   typeof value === "string" && ["custom", "1:1", "2:3", "3:4", "9:16", "3:2", "16:9", "a4", "web"].includes(value)
 
 const errorMessage = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback)
+
+/**
+ * Message for a failed generation: what happened, then what to do about it.
+ * Other failures (backup, cutout, packaging) keep using `errorMessage`.
+ */
+const generationErrorMessage = (error: unknown) => {
+  const failure = classifyThrownGenerationFailure(error)
+  return `${failure.message}\n${failure.nextStep}`
+}
 
 type RecoveryComparison = Extract<
   UntouchedCanvasComparison,
@@ -3051,7 +3064,10 @@ async function generateImageVersion({
           .filter(Boolean)
           .join("；")
       : ""
-    throw new Error(`${payload.error ?? "图片生成失败"}${debugHints ? `\n诊断：${debugHints}` : ""}`)
+    throw new GenerationRequestError(
+      `${payload.error ?? "图片生成失败"}${debugHints ? `\n诊断：${debugHints}` : ""}`,
+      response.status
+    )
   }
 
   return payload.version
@@ -3096,7 +3112,10 @@ async function generateVideoResult({
     error?: string
   }
   if (!createResponse.ok || !createPayload.task?.taskId) {
-    throw new Error(createPayload.error ?? "视频任务创建失败")
+    throw new GenerationRequestError(
+      createPayload.error ?? "视频任务创建失败",
+      createResponse.status
+    )
   }
 
   return {
@@ -3158,7 +3177,7 @@ async function pollVideoTaskResult({
     error?: string
   }
   if (!response.ok) {
-    throw new Error(payload.error ?? "视频任务查询失败")
+    throw new GenerationRequestError(payload.error ?? "视频任务查询失败", response.status)
   }
   if (payload.video?.src) {
     return {
@@ -3191,7 +3210,10 @@ function formatVideoGenerationError(error: unknown) {
     return `视频模型安全系统拒绝了这次生成。请检查参考图和提示词后重试。${suffix}`
   }
 
-  return message
+  // Content refusals are handled above; everything else is a transport or
+  // configuration failure, so say which one and what to do about it.
+  const failure = classifyThrownGenerationFailure(error)
+  return `${failure.message}\n${failure.nextStep}${suffix}`
 }
 
 async function generateCutoutVersion({
@@ -6566,7 +6588,7 @@ export function AiCanvas() {
       clearGenerationOverlay()
     } catch (error) {
       console.error("Failed to fill image holder", error)
-      const message = errorMessage(error, "图片生成失败")
+      const message = generationErrorMessage(error)
       editor.select(holderId)
       setStatus("error")
       setStatusDetail(message)
@@ -6637,7 +6659,7 @@ export function AiCanvas() {
       clearGenerationOverlay()
     } catch (error) {
       console.error("Failed to generate from annotation", error)
-      const message = errorMessage(error, "图片生成失败")
+      const message = generationErrorMessage(error)
       setStatus("error")
       setStatusDetail(message)
       setToastMessage(message)
@@ -6881,7 +6903,7 @@ export function AiCanvas() {
       clearGenerationOverlay()
     } catch (error) {
       console.error("Failed to generate from annotations", error)
-      const message = errorMessage(error, "图片生成失败")
+      const message = generationErrorMessage(error)
       setStatus("error")
       setStatusDetail(message)
       setToastMessage(message)

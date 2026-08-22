@@ -183,6 +183,14 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 - **Pending vs missing**: a deleted upstream node is `missing` — the link is broken, the composer shows the error-red notice and generation is blocked. An upstream node that still exists but holds no media yet is *pending*: the composer shows an amber `is-pending` notice naming how many upstream nodes will be skipped, and generation stays enabled. Connect-then-generate is the normal authoring order — workflow presets create and connect nodes before any of them have output — so treating pending as missing would deadlock that flow. `missing` takes precedence when both apply.
 - **Transfer contract**: text and media edges resolve through one contract in `data-transfer.ts`. `resolveCanvasPromptTransfer()` joins upstream text ahead of the local prompt; `resolveCanvasMediaTransfer()` returns upstream image/video references. Both combine per-edge states with the same precedence — any `missing` wins, then any `stale`, otherwise `fresh`. A stale source still contributes its latest payload so a rerun uses current data. A source whose payload cannot be resolved — the upstream node was deleted, or holds no media yet — is reported in `missingSourceNodeIds` rather than dropped, so a broken reference surfaces instead of silently shrinking the reference set. Reference labels (`上游图片 N` / `上游视频 N`) are numbered per media kind by this module, not by call sites.
 
+### Generation failure
+
+- **Says what happened and what to do**: `classifyGenerationFailure()` turns a failed call into a kind, a cause, and a next step. Every failure previously reached the user as the response body alone, with no indication of whether retrying could help.
+- **The status survives the throw**: `GenerationRequestError` carries the HTTP status, which used to be dropped at the throw site — the reason a rejected key, a wrong model name, rate limiting, and a provider outage all looked identical.
+- **Status beats message**: when both exist the status decides, because a 429 body usually talks about quota and reads like a billing problem.
+- **Retryable is explicit**: rate limiting, timeouts, network failures, and upstream 5xx are worth retrying; a rejected key, an unknown model, and a malformed request are not, so the UI does not invite a retry that cannot succeed.
+- **Content refusals stay separate**: the video path's real-person, copyright, and safety messages are about the request's content, not its transport, and are matched before classification.
+
 ### Provider configuration check
 
 - **Before saving, not at generation**: `validateApiConfigDraft()` checks a provider slot statically — nothing contacts the provider. Saving previously only checked that a non-empty Base URL started with `http`, so a blank Base URL, blank model, or unusable protocol saved cleanly and failed only once the user had waited on a generation.
