@@ -163,7 +163,19 @@
   --canvas-control-row: 44px;
   --canvas-chrome-row: 40px;
   --canvas-chrome-control: 32px;
-  --canvas-media-overlay-z-index: 40;
+  /* Canvas surface layering, lowest first. The ordering rule is passivity:
+     something the pointer goes straight through sits under something the user
+     aims at, and a popover sits over whatever opened it. Node chrome used to
+     sit at 40 — above every node-attached control — so an open dropdown was
+     painted over by the node label behind it. */
+  --canvas-z-link: 20;
+  --canvas-z-node-chrome: 24;
+  --canvas-z-node-actions: 30;
+  --canvas-z-node-control: 32;
+  --canvas-z-node-control-open: 50;
+  /* Ports and their menus keep their historic band, above node controls. */
+  --canvas-z-node-port: 1000;
+  --canvas-z-node-port-menu: 1002;
   --canvas-project-logo-size: 22px;
   --canvas-project-header-max-width: 260px;
   --canvas-composer-scale: 1;
@@ -3429,10 +3441,18 @@
   }
 
   .canvas-size-floating-bar {
-    @apply absolute z-30 flex max-w-[calc(100vw-2rem)] items-center overflow-visible rounded-[14px] border border-white/10 bg-[#1c1c21]/95 p-1 text-[#f2f2f4] shadow-xl backdrop-blur-xl;
+    @apply absolute flex max-w-[calc(100vw-2rem)] items-center overflow-visible rounded-[14px] border border-white/10 bg-[#1c1c21]/95 p-1 text-[#f2f2f4] shadow-xl backdrop-blur-xl;
+    z-index: var(--canvas-z-node-control);
     box-shadow:
       0 14px 34px rgb(0 0 0 / 34%),
       inset 0 1px 0 rgb(255 255 255 / 4%);
+  }
+
+  /* The preset list is a child, so the bar's own z-index — not the list's —
+     decides what the list can cover. Raise the bar while it is open, or the
+     list stays trapped at the bar's resting layer. */
+  .canvas-size-floating-bar.is-preset-open {
+    z-index: var(--canvas-z-node-control-open);
   }
 
   .canvas-size-floating-bar__preset {
@@ -3578,7 +3598,8 @@
   }
 
   .video-node-link-layer {
-    @apply pointer-events-none absolute inset-0 z-20 size-full overflow-hidden;
+    @apply pointer-events-none absolute inset-0 size-full overflow-hidden;
+    z-index: var(--canvas-z-link);
   }
 
   .video-node-link-layer g {
@@ -3627,7 +3648,7 @@
 
   .canvas-data-input-menu {
     position: absolute;
-    z-index: 1002;
+    z-index: var(--canvas-z-node-port-menu);
     width: 276px;
     max-height: min(360px, calc(100vh - 32px));
     transform: translateY(-50%);
@@ -4229,7 +4250,7 @@
    global toolbar. Screen-space: one size at every canvas zoom. */
 .canvas-media-node-actions {
   position: absolute;
-  z-index: calc(var(--canvas-media-overlay-z-index) + 1);
+  z-index: var(--canvas-z-node-actions);
   display: flex;
   align-items: center;
   gap: var(--canvas-space-1);
@@ -4301,7 +4322,7 @@
 .canvas-media-node-chrome-layer {
   position: absolute;
   pointer-events: none;
-  z-index: var(--canvas-media-overlay-z-index);
+  z-index: var(--canvas-z-node-chrome);
   overflow: visible;
 }
 
@@ -4895,7 +4916,7 @@
 .canvas-data-port {
   --canvas-port-color: var(--primary);
   position: absolute;
-  z-index: 1000;
+  z-index: var(--canvas-z-node-port);
   display: flex;
   width: var(--canvas-hit-target);
   height: var(--canvas-hit-target);

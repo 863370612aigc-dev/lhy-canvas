@@ -105,7 +105,11 @@ export function CanvasSizeFloatingBar({
     <motion.div
       layout="size"
       data-canvas-size-bar
-      className={cn("canvas-size-floating-bar", isExpanded && "is-expanded")}
+      className={cn(
+        "canvas-size-floating-bar",
+        isExpanded && "is-expanded",
+        isPresetOpen && "is-preset-open"
+      )}
       style={{ left: x, top: y }}
       transition={
         reduceMotion
