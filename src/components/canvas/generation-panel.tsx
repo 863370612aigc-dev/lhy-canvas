@@ -55,6 +55,8 @@ type GenerationPanelProps = {
   dataState?: CanvasDataState
   /** Upstream nodes connected but not generated yet. Warns; never blocks. */
   pendingReferenceCount?: number
+  /** Set when the chosen model cannot use the attached references. Warns only. */
+  referenceWarning?: string
   videoDurationSeconds?: number
   videoResolution?: VideoResolution
   modelId?: string
@@ -101,6 +103,7 @@ export function GenerationPanel({
   hasResolvedPrompt = false,
   dataState = "fresh",
   pendingReferenceCount = 0,
+  referenceWarning,
   videoDurationSeconds = 4,
   videoResolution = "720p",
   modelId,
@@ -314,15 +317,28 @@ export function GenerationPanel({
             >
               {UPSTREAM_MISSING_MESSAGE}
             </p>
-          ) : pendingReferenceCount > 0 ? (
-            <p
-              className="generation-panel-status-message is-pending"
-              role="status"
-              aria-label={`${pendingReferenceCount} 个上游节点尚未生成，将不带这些引用生成`}
-            >
-              {pendingReferenceCount} 个上游节点尚未生成，将不带这些引用生成
-            </p>
-          ) : null}
+          ) : (
+            <>
+              {pendingReferenceCount > 0 ? (
+                <p
+                  className="generation-panel-status-message is-pending"
+                  role="status"
+                  aria-label={`${pendingReferenceCount} 个上游节点尚未生成，将不带这些引用生成`}
+                >
+                  {pendingReferenceCount} 个上游节点尚未生成，将不带这些引用生成
+                </p>
+              ) : null}
+              {referenceWarning ? (
+                <p
+                  className="generation-panel-status-message is-pending"
+                  role="status"
+                  aria-label={referenceWarning}
+                >
+                  {referenceWarning}
+                </p>
+              ) : null}
+            </>
+          )}
         </div>
 
         {visibleReferenceImages.length > 0 && (

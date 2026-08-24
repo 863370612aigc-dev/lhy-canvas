@@ -140,6 +140,52 @@ describe("GenerationPanel node model picker", () => {
     expect(screen.getByRole("status", { name: "2 个上游节点尚未生成，将不带这些引用生成" })).toBeTruthy()
   })
 
+  it("warns that the chosen model will ignore the attached references", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt="本地补充"
+        referenceWarning="该模型不支持参考图，已连接的 2 张会被忽略"
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    // The model may still be worth running deliberately, so this warns only.
+    expect((screen.getByRole("button", { name: "生成图片" }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByRole("status", { name: "该模型不支持参考图，已连接的 2 张会被忽略" })).toBeTruthy()
+  })
+
+  it("shows the pending and reference warnings together", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt="本地补充"
+        pendingReferenceCount={1}
+        referenceWarning="无法确认该模型是否支持参考图"
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    expect(screen.getByRole("status", { name: /尚未生成/ })).toBeTruthy()
+    expect(screen.getByRole("status", { name: "无法确认该模型是否支持参考图" })).toBeTruthy()
+  })
+
   it("prefers the missing warning when a source is missing and another is pending", () => {
     render(
       <GenerationPanel

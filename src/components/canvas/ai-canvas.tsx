@@ -228,6 +228,7 @@ import {
   listCatalogModels,
   readModelCatalogFromSession,
 } from "@/lib/canvas/model-catalog"
+import { checkReferenceUsage } from "@/lib/canvas/model-capabilities"
 import {
   buildNodeModelChoices,
   resolveNodeModelId,
@@ -7887,6 +7888,19 @@ export function AiCanvas() {
     currentModel: videoModel,
     fallbackModel: runtimeApiConfig.videoModel,
   })
+  // Derived rather than stored: the reference set and the chosen model both
+  // change while a node stays selected, and a stored warning would describe
+  // whichever of the two changed last.
+  const imageReferenceWarning = checkReferenceUsage({
+    modelId: imageModel,
+    slot: "image",
+    referenceCount: imageNodeReferenceImages.length + referenceImages.length,
+  }).warning
+  const videoReferenceWarning = checkReferenceUsage({
+    modelId: videoModel,
+    slot: "video",
+    referenceCount: videoReferenceImages.length + videoUploadedReferences.length,
+  }).warning
   const selectedDataNodeHasTextInput = selectedDataNodeHasUsableText
 
   return (
@@ -8403,6 +8417,7 @@ export function AiCanvas() {
           hasResolvedPrompt={selectedDataNodeHasTextInput}
           dataState={selectedDataNodeState}
           pendingReferenceCount={pendingReferenceCount}
+          referenceWarning={imageReferenceWarning}
           modelId={imageModel}
           availableModels={imageModelChoices}
           imageGenerationSettings={imageGenerationSettings}
@@ -8428,6 +8443,7 @@ export function AiCanvas() {
           hasResolvedPrompt={selectedDataNodeHasTextInput}
           dataState={selectedDataNodeState}
           pendingReferenceCount={pendingReferenceCount}
+          referenceWarning={videoReferenceWarning}
           videoDurationSeconds={videoDurationSeconds}
           videoResolution={videoResolution}
           modelId={videoModel}

@@ -206,6 +206,14 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 - **Resumable tasks**: a video task the provider accepted resumes even when its upstream link has since broken — the work is in flight and paid for, and refusing to poll it would strand the result. It still yields to a run currently in progress.
 - **Stale generates**: only `missing` blocks. Stale reruns with the latest upstream value.
 
+### Reference capability check
+
+- **The problem**: `ModelModality` says which slot a model fills (text / image / video), not whether it can *use* a reference image. The app attaches references either way, so a model that ignores them produces output unrelated to the attached input and the user still pays for it — most visibly in the storyboard chain, where every video is driven by its shot's image.
+- **Curated, never inferred**: `resolveModelCapabilities()` reads a table keyed on model *family* (Vertex ships one family under several suffixes) plus manual overrides. An unrecognized model resolves to `unknown` rather than a guess — guessing reads as a promise that the references took effect.
+- **Three messages**: unsupported ("已连接的 N 张会被忽略"), over the documented cap ("最多接受 N 张"), and unknown ("无法确认"). No references attached means no message.
+- **Warns, never blocks**: running a model deliberately without references is legitimate, so the submit button stays enabled. This sits alongside the pending-upstream warning rather than replacing it; both can show at once.
+- **Derived, not stored**: the warning is computed at render from the current model and the current reference set. Storing it in state would leave it describing whichever of the two changed last — a model switched after selection would keep the old model's verdict.
+
 ### Storyboard expansion
 
 - **Chain**: 文本 → 脚本 → 分镜 → 图片 → 视频. The script node owns three actions: `从上游取用` replaces the story text with the connected text node's content, `展开到画布` creates one image node per shot, and `生成分镜视频` turns each generated storyboard image into a video node fed by that image.
