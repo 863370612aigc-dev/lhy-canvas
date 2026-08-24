@@ -236,7 +236,8 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 | Flow | 1600-2200ms | linear | Directional connection highlight |
 
 - Animate transform, opacity, and filter only for continuous effects.
-- Browser page zoom shortcuts (`Ctrl/Cmd` + wheel, `+`, `-`, `0`) are intercepted while the app is active; the same wheel event remains available to the canvas zoom controller.
+- Browser page zoom shortcuts are intercepted only where the canvas owns the same gesture: `Ctrl/Cmd` + wheel, `+`, `=`, and `-`. The wheel event remains available to the canvas zoom controller.
+- `Ctrl/Cmd+0` is deliberately **not** intercepted. tldraw binds zoom-to-100% to `Shift+0`, so blocking `Ctrl+0` removed the browser's page-zoom reset without replacing it — a page left at 150% had no keyboard way back, and the app chrome stayed oversized against a canvas that zooms independently.
 - Pointer attraction is subtle and bounded; it must improve acquisition rather than move the target away.
 - `prefers-reduced-motion` disables travelling highlights and attraction, leaving clear static ports and link glow.
 
