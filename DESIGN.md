@@ -206,6 +206,11 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 - **Resumable tasks**: a video task the provider accepted resumes even when its upstream link has since broken — the work is in flight and paid for, and refusing to poll it would strand the result. It still yields to a run currently in progress.
 - **Stale generates**: only `missing` blocks. Stale reruns with the latest upstream value.
 
+### Composer resize
+
+- **Height has to reach the prompt**: the floating generation panel is `resize: both`, but the height only landed on the outer element while the beam wrapper, the composer card, and the prompt each kept a fixed or natural height. Dragging the grip downward opened empty space behind an unchanged card, which read as a dead axis while the horizontal one worked.
+- **The prompt absorbs it**: height now flows down to the textarea, which is the part worth enlarging. Percentages stay indefinite until the user actually resizes, so the panel's natural height is unchanged until then.
+
 ### Reference capability check
 
 - **The problem**: `ModelModality` says which slot a model fills (text / image / video), not whether it can *use* a reference image. The app attaches references either way, so a model that ignores them produces output unrelated to the attached input and the user still pays for it — most visibly in the storyboard chain, where every video is driven by its shot's image.

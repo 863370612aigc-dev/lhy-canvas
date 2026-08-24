@@ -170,6 +170,7 @@
   --canvas-generation-panel-min-width: 320px;
   --canvas-generation-panel-max-width: 640px;
   --canvas-generation-panel-min-height: 148px;
+  --canvas-generation-panel-prompt-min-height: 76px;
   --canvas-generation-panel-max-height: 520px;
   --canvas-agent-radius: 0px;
   --canvas-agent-compact-input: 48px;
@@ -3271,8 +3272,35 @@
     display: none;
   }
 
+  /* `resize: both` always set a height on the panel, but nothing below it grew:
+     the beam wrapper, the composer card, and the prompt each kept a natural or
+     fixed height, so dragging the grip downward only opened empty space behind
+     an unchanged card — the drag read as "vertical resize does not work".
+     Percentages stay indefinite until the user actually resizes, so the panel
+     keeps its natural height until then. */
+  .generation-panel-floating .generation-panel-composer-beam {
+    height: 100%;
+  }
+
   .generation-panel-floating .generation-panel-composer {
     @apply bg-sidebar shadow-2xl;
+    display: flex;
+    height: 100%;
+    flex-direction: column;
+  }
+
+  .generation-panel-floating .generation-panel-prompt-wrap {
+    flex: 1 1 auto;
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+  }
+
+  /* The prompt absorbs the extra height; it is the part worth making taller. */
+  .generation-panel-floating .generation-panel-prompt {
+    height: auto;
+    flex: 1 1 auto;
+    min-height: var(--canvas-generation-panel-prompt-min-height);
   }
 
   .generation-panel-prompt-wrap {
