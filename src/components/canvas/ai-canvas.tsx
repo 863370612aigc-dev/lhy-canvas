@@ -229,6 +229,7 @@ import {
   readModelCatalogFromSession,
 } from "@/lib/canvas/model-catalog"
 import { checkReferenceUsage } from "@/lib/canvas/model-capabilities"
+import type { MediaNodeActionId } from "@/lib/canvas/media-node-actions"
 import {
   buildNodeModelChoices,
   resolveNodeModelId,
@@ -3348,6 +3349,71 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
 }
 
+/**
+ * The generated media inside a node frame, or the shape itself when the node
+ * id already points at one. Node resizing only rewrites `w`/`h` here, so this
+ * shape's asset still holds the file at its generated resolution.
+ */
+function findGeneratedMediaShape(editor: Editor, nodeId: TLShapeId) {
+  const shape = editor.getShape(nodeId)
+  if (!shape) return null
+  if (shape.type === "image" || shape.type === "video") return shape
+
+  const children = editor.getSortedChildIdsForParent(nodeId)
+  let fallback: TLShape | null = null
+  for (const childId of children) {
+    const child = editor.getShape(childId)
+    if (child?.type !== "image" && child?.type !== "video") continue
+    const meta = shapeMeta(child)
+    if (
+      meta.kind === "generated-image" ||
+      meta.asuiNode === "generated-image" ||
+      meta.kind === "generated-video" ||
+      meta.asuiNode === "generated-video"
+    ) {
+      fallback = child
+    } else if (!fallback) {
+      fallback = child
+    }
+  }
+  return fallback
+}
+
+function downloadFileNameFor(kind: "image" | "video", mimeType: string) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-")
+  const extension = mimeType.split("/")[1]?.split(";")[0] || (kind === "video" ? "mp4" : "png")
+  return `lhy-canvas-${kind}-${stamp}.${extension}`
+}
+
+/**
+ * Saves the node's media at the resolution it was generated at.
+ *
+ * `shouldResolveToOriginal` is what makes this the source file rather than the
+ * downscaled copy tldraw keeps for canvas rendering — the node's on-canvas size
+ * never enters into it.
+ */
+async function downloadGeneratedNodeMedia(editor: Editor, nodeId: TLShapeId) {
+  const shape = findGeneratedMediaShape(editor, nodeId)
+  if (!shape || (shape.type !== "image" && shape.type !== "video")) {
+    throw new Error("这个节点还没有可下载的生成结果")
+  }
+
+  const assetId = (shape.props as { assetId?: TLAssetId | null }).assetId
+  const asset = assetId ? editor.getAsset(assetId) : null
+  if (!asset) throw new Error("找不到这个节点的原始文件")
+
+  const url = await editor.resolveAssetUrl(asset.id, { shouldResolveToOriginal: true })
+  if (!url) throw new Error("无法解析原始文件地址")
+
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`原始文件读取失败：${response.status}`)
+  const blob = await response.blob()
+
+  const kind = shape.type === "video" ? "video" : "image"
+  triggerBlobDownload(blob, downloadFileNameFor(kind, blob.type))
+  return kind
+}
+
 function getVideoShapeSource(editor: Editor, shapeId: TLShapeId) {
   const shape = editor.getShape(shapeId)
   if (!shape || shape.type !== "video") return null
@@ -3737,6 +3803,8 @@ function getCanvasDataTextInputs(
 
 export function AiCanvas() {
   useEffect(() => installBrowserZoomGuard(), [])
+
+
   const editorRef = useRef<Editor | null>(null)
   const unlistenRef = useRef<(() => void) | null>(null)
   const viewportSyncFrameRef = useRef<number | null>(null)
@@ -3793,6 +3861,9 @@ export function AiCanvas() {
   const [selectedDataNodeState, setSelectedDataNodeState] = useState<CanvasDataState>("fresh")
   const [pendingReferenceCount, setPendingReferenceCount] = useState(0)
   const [canvasDataNodes, setCanvasDataNodes] = useState<CanvasDataNodeOverlay[]>([])
+  // The node action bar clamps itself into this, so it has to follow the agent
+  // rail opening and closing, not just window resizes.
+  const [canvasViewportSize, setCanvasViewportSize] = useState(() => getCanvasAppViewportSize())
   const [nodeInputMenu, setNodeInputMenu] = useState<{
     x: number
     y: number
@@ -3844,6 +3915,39 @@ export function AiCanvas() {
   const [status, setStatus] = useState<GenerationStatus>("idle")
   const [statusDetail, setStatusDetail] = useState("")
   const [toastMessage, setToastMessage] = useState("")
+
+  useEffect(() => {
+    const update = () => setCanvasViewportSize(getCanvasAppViewportSize())
+    update()
+
+    const shell = document.querySelector<HTMLElement>(".canvas-app-shell")
+    const observer = shell && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(update)
+      : null
+    observer?.observe(shell as HTMLElement)
+    window.addEventListener("resize", update)
+
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener("resize", update)
+    }
+  }, [])
+
+  const runMediaNodeAction = useCallback(async (actionId: MediaNodeActionId, nodeId: TLShapeId) => {
+    // Every other action is a placeholder today; the bar disables them, and
+    // this keeps a future enabled one from silently doing nothing.
+    if (actionId !== "download") return
+    const editor = editorRef.current
+    if (!editor) return
+
+    try {
+      const kind = await downloadGeneratedNodeMedia(editor, nodeId)
+      setToastMessage(kind === "video" ? "原视频已开始下载" : "原图已开始下载")
+    } catch (error) {
+      setToastMessage(errorMessage(error, "下载失败"))
+    }
+  }, [])
+
   const [versions, setVersions] = useState<ImageVersion[]>([])
   const [bootState, setBootState] = useState<CanvasBootState>("hydrating")
   const [recoveryComparison, setRecoveryComparison] =
@@ -8148,6 +8252,10 @@ export function AiCanvas() {
                 isEmpty={!node.hasOutput}
                 dataState={node.dataState}
                 inputCount={node.inputEdges.length}
+                selected={node.selected}
+                viewportWidth={canvasViewportSize.width}
+                viewportHeight={canvasViewportSize.height}
+                onAction={(actionId) => runMediaNodeAction(actionId, node.id)}
                 onResize={initialSize ? (delta) => {
                   const editor = editorRef.current
                   const shape = editor?.getShape(node.id)

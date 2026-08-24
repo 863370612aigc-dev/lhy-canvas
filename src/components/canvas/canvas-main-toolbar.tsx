@@ -31,6 +31,11 @@ import {
   useValue,
 } from "tldraw"
 
+import {
+  formatOriginalDownloadLabel,
+  type OriginalMediaDimensions,
+} from "@/lib/canvas/original-download-label"
+
 const CANVAS_SNAP_MODE_STORAGE_KEY = "asui-canvas:snap-mode"
 
 export function readCanvasSnapModePreference() {
@@ -90,6 +95,18 @@ function ToolButton({ active, label, onClick, icon, disabled }: ToolButtonProps)
       <HugeiconsIcon icon={icon} size={16} strokeWidth={1.7} aria-hidden="true" />
     </button>
   )
+}
+
+/** Intrinsic pixel size of the asset, which node resizing never touches. */
+function getOriginalImageSize(
+  editor: Editor,
+  shape: TLImageShape | null
+): OriginalMediaDimensions | null {
+  const assetId = shape?.props.assetId
+  if (!assetId) return null
+  const asset = editor.getAsset(assetId)
+  if (asset?.type !== "image") return null
+  return { width: asset.props.w, height: asset.props.h }
 }
 
 function getSelectedImageShape(editor: Editor) {
@@ -172,6 +189,11 @@ export function CanvasMainToolbar() {
   const isCroppingImage = useValue(
     "is cropping selected image",
     () => editor.isIn("select.crop."),
+    [editor]
+  )
+  const originalImageSize = useValue(
+    "selected image original size",
+    () => getOriginalImageSize(editor, getSelectedImageShape(editor)),
     [editor]
   )
 
@@ -294,7 +316,11 @@ export function CanvasMainToolbar() {
             />
             <ToolButton
               icon={ImageDownloadIcon}
-              label={canvasActions.sliceResultCount > 0 ? "下载图片" : "下载原图"}
+              label={
+                canvasActions.sliceResultCount > 0
+                  ? "下载图片"
+                  : formatOriginalDownloadLabel("下载原图", originalImageSize)
+              }
               active={downloadOpen}
               onClick={() => {
                 setStyleOpen(false)
@@ -346,7 +372,7 @@ export function CanvasMainToolbar() {
       {downloadOpen && selectedImageShape && canvasActions.sliceResultCount > 0 && (
         <div className="canvas-main-toolbar__download-menu">
           <button type="button" onClick={() => void downloadSelectedImage()}>
-            下载原图
+            {formatOriginalDownloadLabel("下载原图", originalImageSize)}
           </button>
           <button type="button" onClick={() => runAction(canvasActions.onDownloadSliceArchive)}>
             打包下载原图和全部切图

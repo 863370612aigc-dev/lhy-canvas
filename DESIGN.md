@@ -199,17 +199,31 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 - **Credentials in the URL are refused**: a key pasted into the Base URL field, or `user:pass@` inside it, is an error — the URL reaches logs and referrers.
 - **All at once**: every problem is reported in one pass, so setup is not a guessing game.
 
+### Media node action bar
+
+- **Anchored to the result, not the app**: a bar floats above the selected image or video node carrying the actions that operate on that one result. The global toolbar keeps the same download, but it makes the user first work out which node is selected; the bar removes that step, which matters most on a canvas holding many results.
+- **Complete from day one**: every planned action is listed and disabled with the `即将上线` badge rather than hidden, the same rule the add-node menu follows. The bar's shape then stays put as actions land instead of shifting under the user each release.
+- **`download` is the exception**: it is wired now. A generated result the user cannot get out of the canvas makes the rest moot, so it ships ahead of the others rather than waiting for the set.
+- **Per medium**: an image offers 高清放大 / 多角度 / 打光 / 宫格切分; a video offers 高清放大 / 延长视频 / 抽取帧. Only the shared `download` and `expand` appear in both. Actions are grouped `derive` then `output`, and the separator is drawn at that boundary rather than at a fixed index.
+- **Screen-space**: the bar keeps one size at every canvas zoom. Scaling it with the node would make it unusable at the zoom levels where picking one result out of many is most likely. It centres on the node, flips below when the node is against the top edge, and clamps to the viewport — which it tracks through a `ResizeObserver` on the app shell, so the agent rail opening does not strand it.
+- **Only over a real result**: the bar needs `selected` and a generated output. An empty node has nothing to download.
+
+### Node size vs. media resolution
+
+- **Resizing is display-only**: dragging a node's grip updates `props.w`/`props.h` on the frame and, through `syncGeneratedMediaToCanvasFrame()`, on the child image or video shape. The asset bytes are never re-encoded and the asset's intrinsic `w`/`h` never change, so a node dragged to any size still holds the file at its generated resolution.
+- **Download follows the asset, not the node**: `下载原图` resolves the asset with `shouldResolveToOriginal`, so what lands on disk is the generated file. The control names the pixel size (`下载原图（1680 × 720）`) because the canvas cannot show it — a node stretched to half its size looks no different from one that was generated small.
+
+### Composer resize
+
+- **Height has to reach the prompt**: the floating generation panel is `resize: both`, but the height only landed on the outer element while the beam wrapper, the composer card, and the prompt each kept a fixed or natural height. Dragging the grip downward opened empty space behind an unchanged card, which read as a dead axis while the horizontal one worked.
+- **The prompt absorbs it**: height now flows down to the textarea, which is the part worth enlarging. Percentages stay indefinite until the user actually resizes, so the panel's natural height is unchanged until then.
+
 ### Generation gate
 
 - **One decision**: `resolveGenerationGate()` decides whether a node may generate, and both the composer's submit button and the generation calls read it. They previously decided this separately, with the upstream-missing text written out at each site, so the button and the action could disagree.
 - **Order**: a run already in progress blocks first; then a task the provider has already accepted is allowed through; then a missing upstream blocks; then a missing prompt blocks.
 - **Resumable tasks**: a video task the provider accepted resumes even when its upstream link has since broken — the work is in flight and paid for, and refusing to poll it would strand the result. It still yields to a run currently in progress.
 - **Stale generates**: only `missing` blocks. Stale reruns with the latest upstream value.
-
-### Composer resize
-
-- **Height has to reach the prompt**: the floating generation panel is `resize: both`, but the height only landed on the outer element while the beam wrapper, the composer card, and the prompt each kept a fixed or natural height. Dragging the grip downward opened empty space behind an unchanged card, which read as a dead axis while the horizontal one worked.
-- **The prompt absorbs it**: height now flows down to the textarea, which is the part worth enlarging. Percentages stay indefinite until the user actually resizes, so the panel's natural height is unchanged until then.
 
 ### Reference capability check
 
