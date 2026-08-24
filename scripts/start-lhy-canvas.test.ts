@@ -16,7 +16,7 @@ describe("LHY Canvas Windows launcher", () => {
   it("uses the workspace pnpm lock without destructive npm reinstall", () => {
     expect(launcherSource).toContain('Get-Command "pnpm.cmd"')
     expect(launcherSource).toContain('Get-FileSha256 "pnpm-lock.yaml"')
-    expect(launcherSource).toContain("install --frozen-lockfile")
+    expect(launcherSource).toContain('Invoke-Pnpm @("install", "--frozen-lockfile")')
     expect(launcherSource).not.toContain("npm ci")
     expect(launcherSource).toContain('(Join-Path $projectRoot "pnpm-workspace.yaml")')
   })
@@ -26,8 +26,17 @@ describe("LHY Canvas Windows launcher", () => {
   })
 
   it("passes production server flags using pnpm argument semantics", () => {
-    expect(launcherSource).toContain("run start --hostname 127.0.0.1 --port $port")
+    expect(launcherSource).toContain(
+      'Invoke-Pnpm @("run", "start", "--hostname", "127.0.0.1", "--port", $port)'
+    )
     expect(launcherSource).not.toContain("run start -- --hostname")
+  })
+
+  it("falls back to corepack when pnpm is not on PATH", () => {
+    expect(launcherSource).toContain('Get-Command "corepack.cmd"')
+    expect(launcherSource).toContain('Prefix = @("pnpm")')
+    expect(launcherSource).toContain('COREPACK_ENABLE_DOWNLOAD_PROMPT')
+    expect(launcherSource).toContain("npm install -g pnpm")
   })
 
   it("allows the two native dependency build scripts required by production", () => {

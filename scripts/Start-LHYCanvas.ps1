@@ -70,6 +70,25 @@ function Get-SourceFingerprint {
   return Get-StringHash (($entries | Sort-Object) -join "`n")
 }
 
+function Resolve-PnpmRunner {
+  $direct = Get-Command "pnpm.cmd" -ErrorAction SilentlyContinue
+  if ($direct) {
+    return [pscustomobject]@{ Executable = $direct.Source; Prefix = @(); Label = "pnpm" }
+  }
+
+  $corepack = Get-Command "corepack.cmd" -ErrorAction SilentlyContinue
+  if ($corepack) {
+    $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = "0"
+    return [pscustomobject]@{ Executable = $corepack.Source; Prefix = @("pnpm"); Label = "corepack pnpm" }
+  }
+
+  throw "找不到 pnpm，也找不到 corepack。请先安装 pnpm 后重新启动：npm install -g pnpm"
+}
+
+function Invoke-Pnpm([string[]]$Arguments) {
+  & $script:pnpmRunner.Executable @($script:pnpmRunner.Prefix + $Arguments)
+}
+
 function Test-LhyCanvasEndpoint([string]$nodePath) {
   $healthScript = Join-Path $projectRoot "scripts\lhy-canvas-health.mjs"
   & $nodePath $healthScript "--url" $url "--quiet"
@@ -132,7 +151,7 @@ try {
   Set-Location -LiteralPath $projectRoot
 
   $nodeCommand = Get-Command "node.exe" -ErrorAction Stop
-  $pnpmCommand = Get-Command "pnpm.cmd" -ErrorAction Stop
+  $script:pnpmRunner = Resolve-PnpmRunner
   $rawNodeVersion = (& $nodeCommand.Source --version).Trim()
   $versionGate = Join-Path $projectRoot "scripts\node-version-support.mjs"
   $gateOutput = & $nodeCommand.Source $versionGate "--check" $rawNodeVersion
@@ -144,7 +163,7 @@ try {
     throw $gateMessage
   }
   $nodeVersion = ($gateOutput | Out-String).Trim()
-  Write-LhyStatus "Using Node.js $nodeVersion"
+  Write-LhyStatus "Using Node.js $nodeVersion via $($script:pnpmRunner.Label)"
 
   if (-not (Test-Path -LiteralPath ".env.local")) {
     Copy-Item -LiteralPath ".env.example" -Destination ".env.local"
@@ -182,13 +201,13 @@ try {
 
   if ($dependenciesMissing -or $lockChanged) {
     Write-LhyStatus "Installing locked dependencies..."
-    & $pnpmCommand.Source install --frozen-lockfile
+    Invoke-Pnpm @("install", "--frozen-lockfile")
     if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed with exit code $LASTEXITCODE." }
   }
 
   if ($buildMissing -or $sourceChanged -or $lockChanged) {
     Write-LhyStatus "Creating the production build..."
-    & $pnpmCommand.Source run build
+    Invoke-Pnpm @("run", "build")
     if ($LASTEXITCODE -ne 0) { throw "Production build failed with exit code $LASTEXITCODE." }
   }
 
@@ -201,7 +220,7 @@ try {
   Open-LhyCanvasWhenReady $nodeCommand.Source
   Write-LhyStatus "Starting the production service at $url"
   Write-LhyStatus "Close this window or press Ctrl+C to stop the service."
-  & $pnpmCommand.Source run start --hostname 127.0.0.1 --port $port
+  Invoke-Pnpm @("run", "start", "--hostname", "127.0.0.1", "--port", $port)
   exit $LASTEXITCODE
 }
 catch {
