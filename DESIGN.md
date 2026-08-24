@@ -65,7 +65,7 @@ Base unit: 4px. Existing tokens map to 4, 8, 12, 16, 20, 24, 32, and 40px steps.
 | Control sizes | `--canvas-control-*` | 18/24/26/30/34/44px |
 | Desktop chrome row | `--canvas-chrome-row` | 40px |
 | Desktop chrome control | `--canvas-chrome-control` | 32px |
-| Canvas surface layers | `--canvas-z-*` | 20/24/30/32/50/1000/1002; see §4.1 |
+| Layering bands | `--canvas-z-*` | 10-600 in fourteen bands; see §4.1 |
 | Project mark | `--canvas-project-logo-size` | 22px |
 | Project header width cap | `--canvas-project-header-max-width` | 260px |
 | Docked composer scale floor | `generationPanelScaleForZoom()` | 0.42 |
@@ -87,24 +87,38 @@ Canvas-world node dimensions and tldraw placement distances remain typed constan
 - The expanded prompt editor is a centered overlay that remains inside the viewport and owns its own scroll.
 - At narrow viewports, the Agent rail overlays the canvas instead of shrinking primary content below a usable width.
 
-### 4.1 Canvas surface layering
+### 4.1 Layering
 
-**The ordering rule is passivity: what the pointer passes through sits under what the user aims at, and a popover sits over whatever opened it.** New canvas UI picks the band it belongs to rather than a number that happens to work today.
+**The ordering rule is passivity: what the pointer passes through sits under what the user aims at, and anything transient that is asking to be read sits over the furniture it covers.** New UI picks the band it belongs to rather than a number that happens to work today.
 
 | Band | Token | Value | What lives here |
 |---|---|---:|---|
-| Flow links | `--canvas-z-link` | 20 | Connector paths between nodes |
-| Node chrome | `--canvas-z-node-chrome` | 24 | Node header, type, status — pointer-transparent decoration |
+| Flow links | `--canvas-z-link` | 10 | Connector paths between nodes |
+| Node chrome | `--canvas-z-node-chrome` | 20 | Node header, type, status — pointer-transparent decoration |
 | Node actions | `--canvas-z-node-actions` | 30 | The per-node action bar |
-| Node controls | `--canvas-z-node-control` | 32 | Size bar, docked composer |
-| Open control | `--canvas-z-node-control-open` | 50 | A node control whose own popover is showing |
-| Ports | `--canvas-z-node-port` | 1000 | Connector ports on node edges |
-| Port menu | `--canvas-z-node-port-menu` | 1002 | The upstream-reference menu |
+| Node control | `--canvas-z-node-control` | 40 | Size bar, node-attached action buttons |
+| Node composer | `--canvas-z-node-composer` | 50 | The docked generation composer |
+| Ports | `--canvas-z-node-port` | 60 | Connector ports on node edges |
+| Open control | `--canvas-z-node-control-open` | 70 | A node control whose own popover is showing |
+| Port menu | `--canvas-z-node-port-menu` | 72 | The upstream-reference menu |
+| App chrome | `--canvas-z-app-chrome` | 100 | Main toolbar, brand mark, Agent reopen handle |
+| Canvas menu | `--canvas-z-canvas-menu` | 200 | Add-node menu and its backdrop (menu at +1) |
+| App menu | `--canvas-z-app-menu` | 300 | Project menu, dark select list, generation-settings popover |
+| Agent rail | `--canvas-z-rail` | 400 | The right rail when open |
+| Panel | `--canvas-z-panel` | 500 | Full-surface task panels |
+| Dialog | `--canvas-z-dialog` | 600 | Expanded editor, API config, About |
 
-- **Passive chrome must stay at the bottom of the interactive stack.** It sat at 40 — above every node-attached control — so the aspect-ratio list opened from the size bar was painted over by the node label of whatever sat behind it. A label the pointer cannot even reach should never occlude a menu.
+Two defects this ordering fixes, both the same mistake — something the user cannot aim at outranking something they can:
+
+- **Passive chrome sat above the controls.** Node chrome was at 40 and the size bar at 30, so the aspect-ratio list opened from the bar was painted over by the node label behind it. A `pointer-events: none` label must never occlude a menu.
+- **Ports sat above every menu.** At 1000 they outranked the add-node menu (61), the project menu (90), and the generation-settings popover — connector dots showing through an open menu. Ports now sit inside the node bands, under anything that opens.
+
+Two rules that follow from how stacking contexts work:
+
 - **A popover cannot outrank its own parent.** `position` plus a non-`auto` `z-index` makes the parent a stacking context, so a child's `z-index` only orders it against its siblings. The size bar therefore raises *itself* to `--canvas-z-node-control-open` while its list is open; giving the list a bigger number does nothing.
-- **No Tailwind `z-*` utility on cluster members.** A `@apply z-30` competes with the tokens by source order instead of by this table. `src/lib/canvas/canvas-layers.test.ts` asserts both the ordering and that these rules read from the tokens.
-- Bands above this cluster — app chrome menus (90), the Agent rail (1400), generation-settings popover (1800), expanded editor (3000), API config backdrop (3600) — are not yet tokenised. Anything new that belongs to them should be brought into this table when it is touched.
+- **No Tailwind `z-*` utility on a band member.** A `@apply z-30` competes by source order instead of by this table.
+
+Purely local orderings inside a component's own stacking context (the 1-5 range on node internals, rail internals, preview panes) are not part of this ladder and stay as they are. `src/lib/canvas/canvas-layers.test.ts` asserts the ordering, that each band member reads from its token, and that no band member carries a Tailwind z-utility.
 
 ## 5. Components
 

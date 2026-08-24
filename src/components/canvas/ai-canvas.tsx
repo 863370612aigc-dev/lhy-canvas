@@ -8060,7 +8060,7 @@ export function AiCanvas() {
       )}
       {nativeTextConversionAction && (
         <div
-          className="absolute z-30"
+          className="absolute z-[var(--canvas-z-node-control)]"
           style={{
             left: nativeTextConversionAction.x,
             top: nativeTextConversionAction.y,
@@ -8408,7 +8408,7 @@ export function AiCanvas() {
       )}
       {annotationAction && (
         <div
-          className="absolute z-30 flex gap-2"
+          className="absolute z-[var(--canvas-z-node-control)] flex gap-2"
           style={{
             left: annotationAction.x,
             top: annotationAction.y,
@@ -8473,7 +8473,7 @@ export function AiCanvas() {
           type="button"
           size="sm"
           variant="secondary"
-          className="absolute z-30 h-8 gap-1.5 rounded-full px-3 text-xs shadow-xl"
+          className="absolute z-[var(--canvas-z-node-control)] h-8 gap-1.5 rounded-full px-3 text-xs shadow-xl"
           style={{
             left: multiAnnotationAction.x,
             top: multiAnnotationAction.y,

@@ -291,7 +291,7 @@ export function CodexTaskPanel({
 
   return (
     <div
-      className="fixed inset-0 z-[2000] flex items-start justify-center bg-background/45 px-4 py-10 backdrop-blur-sm"
+      className="fixed inset-0 z-[var(--canvas-z-panel)] flex items-start justify-center bg-background/45 px-4 py-10 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="codex-task-title"

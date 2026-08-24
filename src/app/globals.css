@@ -168,14 +168,22 @@
      aims at, and a popover sits over whatever opened it. Node chrome used to
      sit at 40 — above every node-attached control — so an open dropdown was
      painted over by the node label behind it. */
-  --canvas-z-link: 20;
-  --canvas-z-node-chrome: 24;
+  --canvas-z-link: 10;
+  --canvas-z-node-chrome: 20;
   --canvas-z-node-actions: 30;
-  --canvas-z-node-control: 32;
-  --canvas-z-node-control-open: 50;
-  /* Ports and their menus keep their historic band, above node controls. */
-  --canvas-z-node-port: 1000;
-  --canvas-z-node-port-menu: 1002;
+  --canvas-z-node-control: 40;
+  --canvas-z-node-composer: 50;
+  --canvas-z-node-port: 60;
+  --canvas-z-node-control-open: 70;
+  --canvas-z-node-port-menu: 72;
+  /* Above the board: furniture first, then anything transient that is asking
+     to be read, then the rail, then panels, then anything modal. */
+  --canvas-z-app-chrome: 100;
+  --canvas-z-canvas-menu: 200;
+  --canvas-z-app-menu: 300;
+  --canvas-z-rail: 400;
+  --canvas-z-panel: 500;
+  --canvas-z-dialog: 600;
   --canvas-project-logo-size: 22px;
   --canvas-project-header-max-width: 260px;
   --canvas-composer-scale: 1;
@@ -232,7 +240,7 @@
     position: absolute;
     top: 56px;
     left: 12px;
-    z-index: 45;
+    z-index: var(--canvas-z-app-chrome);
     display: flex;
     height: 40px;
     align-items: center;
@@ -302,7 +310,7 @@
   .lhy-about-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 200;
+    z-index: var(--canvas-z-dialog);
     display: grid;
     place-items: center;
     padding: 20px;
@@ -1416,7 +1424,8 @@
   }
 
   .canvas-main-toolbar-shell {
-    @apply pointer-events-auto relative z-30 flex items-center justify-center;
+    @apply pointer-events-auto relative flex items-center justify-center;
+    z-index: var(--canvas-z-app-chrome);
   }
 
   .canvas-main-toolbar {
@@ -3268,7 +3277,8 @@
   }
 
   .generation-panel-floating {
-    @apply absolute z-40 w-[683px] max-w-[calc(100vw-2rem)];
+    @apply absolute w-[683px] max-w-[calc(100vw-2rem)];
+    z-index: var(--canvas-z-node-composer);
     min-width: var(--canvas-generation-panel-min-width);
     min-height: var(--canvas-generation-panel-min-height);
     max-width: min(var(--canvas-generation-panel-max-width), calc(100vw - var(--canvas-space-8)));
@@ -4492,7 +4502,7 @@
 .canvas-editor-overlay {
   position: fixed;
   inset: 0;
-  z-index: 3000;
+  z-index: var(--canvas-z-dialog);
   display: grid;
   place-items: center;
   background: color-mix(in srgb, var(--background) 72%, transparent);
@@ -4596,7 +4606,7 @@
 }
 
 .canvas-api-config-backdrop {
-  z-index: 3600;
+  z-index: var(--canvas-z-dialog);
 }
 
 .dark-select {
@@ -4642,7 +4652,7 @@
 
 .dark-select__listbox {
   position: absolute;
-  z-index: 30;
+  z-index: var(--canvas-z-app-menu);
   inset-block-start: calc(100% + var(--canvas-space-1-5));
   inset-inline: 0;
   display: grid;
@@ -4704,7 +4714,7 @@
 
 .image-generation-settings__popover {
   position: fixed;
-  z-index: 1800;
+  z-index: var(--canvas-z-app-menu);
   display: grid;
   width: min(28rem, calc(100vw - var(--canvas-space-8)));
   gap: var(--canvas-space-3);
@@ -4848,7 +4858,7 @@
 
 .canvas-project-header__menu {
   position: absolute;
-  z-index: 90;
+  z-index: var(--canvas-z-app-menu);
   inset-block-start: calc(100% + var(--canvas-space-1-5));
   inset-inline-start: 0;
   inset-inline-end: auto;
@@ -5117,7 +5127,7 @@
     height: 100dvh;
     margin: 0;
     border-radius: var(--canvas-agent-radius);
-    z-index: 1400;
+    z-index: var(--canvas-z-rail);
   }
 
   .canvas-agent-resize-handle {
@@ -5254,12 +5264,12 @@
 .canvas-add-node-menu__backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--canvas-z-canvas-menu);
 }
 
 .canvas-add-node-menu {
   position: fixed;
-  z-index: 61;
+  z-index: calc(var(--canvas-z-canvas-menu) + 1);
   display: flex;
   width: var(--canvas-add-menu-width);
   max-height: var(--canvas-add-menu-max-height);
@@ -5334,7 +5344,7 @@
   position: fixed;
   right: 0;
   top: 50%;
-  z-index: 40;
+  z-index: var(--canvas-z-app-chrome);
   display: flex;
   min-height: var(--canvas-add-trigger-min-height);
   min-width: var(--canvas-control-row);
