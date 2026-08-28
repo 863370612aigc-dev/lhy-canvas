@@ -605,6 +605,59 @@ describe("image generation route", () => {
     })
   })
 
+  it("calls the project-scoped Vertex endpoint with its project API key", async () => {
+    setProviderConfig("image", {
+      protocol: "vertex-project",
+      baseUrl: "https://aiplatform.googleapis.com",
+      projectId: "neat-gasket-504407-s6",
+      location: "global",
+      model: "gemini-2.5-flash-image",
+      secret: "vertex-project-secret",
+    })
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({
+        candidates: [{
+          content: {
+            parts: [{ inlineData: { mimeType: "image/png", data: "vertex-project-image" } }],
+          },
+        }],
+      })
+    )
+
+    const response = await POST(createRequest({ prompt: "竹林武者" }))
+
+    expect(response.status).toBe(200)
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      "https://aiplatform.googleapis.com/v1/projects/neat-gasket-504407-s6/locations/global/publishers/google/models/gemini-2.5-flash-image:generateContent",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "x-goog-api-key": "vertex-project-secret" }),
+      })
+    )
+  })
+
+  it("explains that a valid Vertex model can still fail when the current key lacks access", async () => {
+    setProviderConfig("image", {
+      protocol: "vertex-express",
+      baseUrl: "https://aiplatform.googleapis.com",
+      model: "gemini-3.1-flash-image",
+      secret: "vertex-secret",
+    })
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json(
+        { error: { code: 403, status: "PERMISSION_DENIED", message: "Permission denied for vertex-secret" } },
+        { status: 403 }
+      )
+    )
+
+    const response = await POST(createRequest({ prompt: "竹林武者" }))
+    const payload = (await response.json()) as { error: string }
+
+    expect(response.status).toBe(403)
+    expect(payload.error).toContain("模型名可用不代表当前 Key 有调用权限")
+    expect(payload.error).toContain("Vertex Express")
+    expect(JSON.stringify(payload)).not.toContain("vertex-secret")
+  })
+
   it("sends Vertex reference images as multimodal parts instead of silently dropping them", async () => {
     setProviderConfig("image", {
       protocol: "vertex-express",

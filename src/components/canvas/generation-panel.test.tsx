@@ -43,7 +43,7 @@ describe("GenerationPanel node model picker", () => {
     expect(screen.getByRole("button", { name: "标准画质" })).toBeTruthy()
   })
 
-  it("shows the node model choices and reports a per-node change", async () => {
+  it("shows a LibTV-style model menu with capability descriptions and reports a per-node change", async () => {
     const user = userEvent.setup()
     const onModelChange = vi.fn()
     render(
@@ -66,10 +66,12 @@ describe("GenerationPanel node model picker", () => {
     )
 
     const picker = screen.getByRole("combobox", { name: "节点模型" })
-    expect((picker as HTMLSelectElement).value).toBe("openai/gpt-image-1")
-    expect(screen.getAllByRole("option", { name: "seedream-5-pro" })).toHaveLength(1)
+    expect(picker.tagName).toBe("BUTTON")
+    await user.click(picker)
+    expect(screen.getByRole("listbox", { name: "节点模型" })).toBeTruthy()
+    expect(screen.getByText("图片生成 · 图片编辑")).toBeTruthy()
 
-    await user.selectOptions(picker, "seedream-5-pro")
+    await user.click(screen.getByRole("option", { name: "seedream-5-pro" }))
     expect(onModelChange).toHaveBeenCalledWith("seedream-5-pro")
   })
 
@@ -231,5 +233,105 @@ describe("GenerationPanel node model picker", () => {
     await user.click(screen.getByRole("button", { name: "放大 Prompt 输入框" }))
     expect(screen.getByRole("dialog", { name: "放大 Prompt 输入框" })).toBeTruthy()
     expect((screen.getByRole("textbox", { name: "放大 Prompt" }) as HTMLTextAreaElement).value).toBe("竹林中的两位武者")
+  })
+})
+
+describe("GenerationPanel composer chips", () => {
+  it("numbers a linked text node alongside the uploads it will generate with", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt=""
+        status="idle"
+        statusDetail=""
+        referenceImages={[
+          { id: "upload-1", name: "参考.png", src: "data:image/png;base64,aa" },
+        ]}
+        linkedTextSources={[{ id: "text-1", excerpt: "夜色落在城市上空。", state: "fresh" }]}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    const strip = screen.getByLabelText("本次生成引用的内容")
+    expect(strip.textContent).toContain("1. 文本引用 · 夜色落在城市上空。")
+    expect(strip.textContent).toContain("2. 参考.png")
+  })
+
+  it("attaches material from the 参考 chip instead of a nameless plus", async () => {
+    const user = userEvent.setup()
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt=""
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    const chip = screen.getByRole("button", { name: "参考 · 附加图片或视频素材" })
+    expect((chip as HTMLButtonElement).disabled).toBe(false)
+    await user.click(chip)
+  })
+
+  it("keeps 标记 off until an editing model has a result to mark on", async () => {
+    const user = userEvent.setup()
+    const onAnnotate = vi.fn()
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt=""
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        modelId="gemini-3-pro-image"
+        hasResult={false}
+        onAnnotate={onAnnotate}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    expect(
+      (screen.getByRole("button", { name: /^标记/ }) as HTMLButtonElement).disabled
+    ).toBe(true)
+
+    cleanup()
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }}
+        x={20}
+        y={40}
+        mode="image"
+        prompt=""
+        status="idle"
+        statusDetail=""
+        referenceImages={[]}
+        modelId="gemini-3-pro-image"
+        hasResult
+        onAnnotate={onAnnotate}
+        onPromptChange={vi.fn()}
+        onReferenceImagesChange={vi.fn()}
+        onFill={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: /^标记/ }))
+    expect(onAnnotate).toHaveBeenCalled()
   })
 })

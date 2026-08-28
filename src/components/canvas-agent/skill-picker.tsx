@@ -24,6 +24,11 @@ import {
   API_CONFIG_CHANGED_EVENT,
   readApiConfigFromSession,
 } from "@/lib/canvas/api-config"
+import {
+  listCatalogModels,
+  MODEL_CATALOG_CHANGED_EVENT,
+  readModelCatalogFromSession,
+} from "@/lib/canvas/model-catalog"
 
 type SkillPickerProps = {
   value: string
@@ -52,6 +57,7 @@ export function SkillPicker({
   const [popoverPosition, setPopoverPosition] = useState({ left: 12, bottom: 12 })
   const [activeTab, setActiveTab] = useState<PickerTab>("model")
   const [configuredModel, setConfiguredModel] = useState("")
+  const [configuredModels, setConfiguredModels] = useState<readonly string[]>([])
   const [isModelReady, setIsModelReady] = useState(false)
   const [skillQuery, setSkillQuery] = useState("")
   const [sourcePath, setSourcePath] = useState("")
@@ -98,29 +104,41 @@ export function SkillPicker({
   useEffect(() => {
     const readConfiguredModel = () => {
       const config = readApiConfigFromSession()
-      setConfiguredModel(config.textModel.trim())
+      const defaultModel = config.textModel.trim()
+      const catalogModels = listCatalogModels(readModelCatalogFromSession(), {
+        connectionId: config.textConnectionId || undefined,
+        baseUrl: config.textBaseUrl,
+        modality: "text",
+        onlyAvailable: true,
+      })
+      const effectiveDefaultModel = catalogModels.includes(defaultModel) ? defaultModel : ""
+      setConfiguredModel(effectiveDefaultModel)
+      setConfiguredModels(catalogModels)
       setIsModelReady(
         Boolean(
           config.textBaseUrl.trim() &&
             config.textConfigured &&
-            config.textModel.trim()
+            catalogModels.length > 0
         )
       )
     }
     readConfiguredModel()
     window.addEventListener(API_CONFIG_CHANGED_EVENT, readConfiguredModel)
-    return () =>
+    window.addEventListener(MODEL_CATALOG_CHANGED_EVENT, readConfiguredModel)
+    return () => {
       window.removeEventListener(API_CONFIG_CHANGED_EVENT, readConfiguredModel)
+      window.removeEventListener(MODEL_CATALOG_CHANGED_EVENT, readConfiguredModel)
+    }
   }, [])
 
   useEffect(() => {
     if (
       modelValue &&
-      (!isModelReady || !configuredModel || modelValue !== configuredModel)
+      (!isModelReady || !configuredModels.includes(modelValue))
     ) {
       onModelChange("")
     }
-  }, [configuredModel, isModelReady, modelValue, onModelChange])
+  }, [configuredModels, isModelReady, modelValue, onModelChange])
 
   useEffect(() => {
     if (!isOpen) return
@@ -288,33 +306,43 @@ export function SkillPicker({
                 <strong>思考模型</strong>
                 <span>用于理解需求、规划与对话</span>
               </div>
-              <button
-                type="button"
-                className={`agent-resource-option${isModelReady && (!modelValue.trim() || modelValue === configuredModel) ? " is-selected" : ""}`}
-                onClick={() => {
-                  if (!isModelReady) {
-                    openModelSettings()
-                    return
-                  }
-                  onModelChange(configuredModel)
-                  setIsOpen(false)
-                }}
-              >
-                <span className="agent-resource-option-icon">
-                  <HugeiconsIcon icon={AiBrain03Icon} size={15} strokeWidth={1.7} />
-                </span>
-                <span className="agent-resource-option-copy">
-                  <strong>{isModelReady ? configuredModel : "未配置思考模型"}</strong>
-                  <small>
-                    {isModelReady
-                      ? "Agent 对话与任务理解模型"
-                      : "请先在设置中填写 Base URL、API Key 和模型名"}
-                  </small>
-                </span>
-                {isModelReady && (!modelValue.trim() || modelValue === configuredModel) && (
-                  <HugeiconsIcon icon={CheckmarkCircle02Icon} size={16} strokeWidth={1.8} />
-                )}
-              </button>
+              {isModelReady ? configuredModels.map((model) => {
+                const selectedModel = modelValue.trim() || configuredModel
+                return (
+                  <button
+                    key={model}
+                    type="button"
+                    aria-label={model}
+                    title={model}
+                    className={`agent-resource-option${selectedModel === model ? " is-selected" : ""}`}
+                    onClick={() => {
+                      onModelChange(model)
+                      setIsOpen(false)
+                    }}
+                  >
+                    <span className="agent-resource-option-icon">
+                      <HugeiconsIcon icon={AiBrain03Icon} size={15} strokeWidth={1.7} />
+                    </span>
+                    <span className="agent-resource-option-copy">
+                      <strong>{model}</strong>
+                      <small>{model === configuredModel ? "当前连接默认模型" : "分类已确认的文本模型"}</small>
+                    </span>
+                    {selectedModel === model && (
+                      <HugeiconsIcon icon={CheckmarkCircle02Icon} size={16} strokeWidth={1.8} />
+                    )}
+                  </button>
+                )
+              }) : (
+                <button type="button" className="agent-resource-option" onClick={openModelSettings}>
+                  <span className="agent-resource-option-icon">
+                    <HugeiconsIcon icon={AiBrain03Icon} size={15} strokeWidth={1.7} />
+                  </span>
+                  <span className="agent-resource-option-copy">
+                    <strong>未配置思考模型</strong>
+                    <small>请先在设置中填写 Base URL、API Key 和模型名</small>
+                  </span>
+                </button>
+              )}
 
               <button type="button" className="agent-resource-settings" onClick={openModelSettings}>
                 <HugeiconsIcon icon={Settings01Icon} size={13} strokeWidth={1.7} />

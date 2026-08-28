@@ -32,7 +32,7 @@ describe("/api/agent/tasks", () => {
     const response = await POST(request({ userInstruction: "生成四张海报" }))
 
     expect(response.status).toBe(404)
-    expect(await GET()).toMatchObject({ status: 404 })
+    expect(await GET(new Request("http://localhost/api/agent/tasks"))).toMatchObject({ status: 404 })
   })
 
   it("creates and lists queued tasks when enabled", async () => {
@@ -41,6 +41,7 @@ describe("/api/agent/tasks", () => {
     const createdResponse = await POST(
       request({
         userInstruction: "生成四张国风茶饮海报",
+        projectId: "project-a",
         selectedCanvasId: "shape-image",
         skillId: "skill-poster",
         contextSnapshotId: "context-1",
@@ -49,7 +50,7 @@ describe("/api/agent/tasks", () => {
     const created = (await createdResponse.json()) as {
       task: { id: string; status: string }
     }
-    const listResponse = await GET()
+    const listResponse = await GET(new Request("http://localhost/api/agent/tasks?projectId=project-a"))
     const listed = (await listResponse.json()) as {
       tasks: Array<{ id: string }>
     }
@@ -57,6 +58,26 @@ describe("/api/agent/tasks", () => {
     expect(createdResponse.status).toBe(201)
     expect(created.task.status).toBe("queued")
     expect(listed.tasks.map((task) => task.id)).toEqual([created.task.id])
+  })
+
+  it("does not list tasks from another project", async () => {
+    process.env.NEXT_PUBLIC_CANVAS_AGENT_ENABLED = "true"
+    await POST(request({ userInstruction: "项目 A", projectId: "project-a" }))
+    await POST(request({ userInstruction: "项目 B", projectId: "project-b" }))
+
+    const response = await GET(new Request("http://localhost/api/agent/tasks?projectId=project-a"))
+    const payload = (await response.json()) as { tasks: Array<{ projectId?: string }> }
+
+    expect(response.status).toBe(200)
+    expect(payload.tasks).toHaveLength(1)
+    expect(payload.tasks[0]?.projectId).toBe("project-a")
+  })
+
+  it("requires a project id when creating or listing tasks", async () => {
+    process.env.NEXT_PUBLIC_CANVAS_AGENT_ENABLED = "true"
+
+    expect((await POST(request({ userInstruction: "生成图片" }))).status).toBe(400)
+    expect((await GET(new Request("http://localhost/api/agent/tasks"))).status).toBe(400)
   })
 
   it("rejects invalid task input", async () => {
@@ -71,6 +92,7 @@ describe("/api/agent/tasks", () => {
     const response = await POST(
       request({
         userInstruction: "把当前画布做成两张海报",
+        projectId: "project-a",
         selectedCanvasId: "image-1",
         contextSnapshot: {
           id: "context-inline",

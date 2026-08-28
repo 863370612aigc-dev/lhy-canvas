@@ -4,6 +4,8 @@ import { z } from "zod"
 import { isCanvasAgentEnabled } from "../../../../../../lib/canvas-agent/feature-flags"
 import { runAgentTaskTick } from "../../../../../../lib/canvas-agent/orchestrator"
 import { AgentTaskNotFoundError } from "../../../../../../lib/canvas-agent/task-store"
+import { getStoredAgentTask } from "../../../../../../lib/canvas-agent/task-store"
+import { agentProjectIdSchema } from "../../../../../../lib/canvas-agent/task-schema"
 import { resolveProviderConfig } from "../../../../../../lib/server/provider-config"
 import { validateJsonSameOriginWrite } from "../../../../../../lib/server/request-security"
 
@@ -14,6 +16,7 @@ type RouteContext = {
 }
 
 const requestSchema = z.object({
+  projectId: agentProjectIdSchema,
   conversationHistory: z
     .array(
       z.object({
@@ -45,8 +48,8 @@ function actionableError(error: unknown, secrets: readonly string[]): string {
   return "Agent 运行失败，请检查 Provider 配置、模型和网络"
 }
 
-function mediaProtocol(protocol: "openai-compatible" | "anthropic" | "vertex-express"):
-  "openai-compatible" | "vertex-express" | undefined {
+function mediaProtocol(protocol: "openai-compatible" | "anthropic" | "vertex-project" | "vertex-express"):
+  "openai-compatible" | "vertex-project" | "vertex-express" | undefined {
   return protocol === "anthropic" ? undefined : protocol
 }
 
@@ -64,6 +67,9 @@ export async function POST(request: Request, context: RouteContext) {
   try {
     const { taskId } = await context.params
     const input = requestSchema.parse(await request.json())
+    if (!(await getStoredAgentTask(taskId, undefined, input.projectId))) {
+      throw new AgentTaskNotFoundError(taskId)
+    }
     const task = await runAgentTaskTick(taskId, {
       apiOrigin: new URL(request.url).origin,
       conversationHistory: input.conversationHistory,
@@ -73,6 +79,8 @@ export async function POST(request: Request, context: RouteContext) {
             baseUrl: textProvider.baseUrl,
             apiKey: textProvider.secret,
             model: input.textModel ?? textProvider.model,
+            ...(textProvider.projectId ? { projectId: textProvider.projectId } : {}),
+            ...(textProvider.location ? { location: textProvider.location } : {}),
           }
         : undefined,
       imageCredentials: imageProvider

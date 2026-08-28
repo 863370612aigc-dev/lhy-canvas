@@ -50,6 +50,7 @@ export type AgentCanvasSelectionPreview = {
 }
 
 type UseAgentTasksOptions = {
+  projectId: string
   getCanvasContext: () => AgentCanvasContext
   selectedSkillId?: string
   selectedTextModel?: string
@@ -61,6 +62,18 @@ type UseAgentTasksOptions = {
 }
 
 type TaskPayload = { task?: AgentTask; error?: string }
+
+export function agentTasksUrl(projectId: string) {
+  return `/api/agent/tasks?projectId=${encodeURIComponent(projectId)}`
+}
+
+export function agentTaskActionUrl(
+  taskId: string,
+  projectId: string,
+  action: "cancel" | "confirm" | "retry"
+) {
+  return `/api/agent/tasks/${encodeURIComponent(taskId)}/${action}?projectId=${encodeURIComponent(projectId)}`
+}
 
 function messageText(message: AppendMessage) {
   return message.content
@@ -79,6 +92,7 @@ async function readTaskResponse(response: Response) {
 }
 
 export function useAgentTasks({
+  projectId,
   getCanvasContext,
   selectedSkillId,
   selectedTextModel,
@@ -138,9 +152,20 @@ export function useAgentTasks({
 
   useEffect(() => {
     let active = true
+    const resetTimer = window.setTimeout(() => {
+      if (!active) return
+      setTasks([])
+      setSessionTaskIds(new Set())
+      sessionTaskIdsRef.current = new Set()
+      boundsByTaskRef.current.clear()
+      promptWritebackTaskIdsRef.current.clear()
+      textModelByTaskRef.current.clear()
+      setError("")
+      setIsLoading(true)
+    }, 0)
     void (async () => {
       try {
-        const response = await fetch("/api/agent/tasks", { cache: "no-store" })
+        const response = await fetch(agentTasksUrl(projectId), { cache: "no-store" })
         const payload = (await response.json()) as {
           tasks?: AgentTask[]
           error?: string
@@ -159,8 +184,9 @@ export function useAgentTasks({
     })()
     return () => {
       active = false
+      window.clearTimeout(resetTimer)
     }
-  }, [])
+  }, [projectId])
 
   useEffect(() => {
     onBusyChange?.(Boolean(foregroundTask))
@@ -237,6 +263,7 @@ export function useAgentTasks({
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
+              projectId,
               conversationHistory: tasksToConversationHistory(
                 conversationStartedAt
                   ? tasks.filter(
@@ -279,6 +306,7 @@ export function useAgentTasks({
     canvasRecoveryEpoch,
     foregroundTask,
     getCanvasContext,
+    projectId,
     tasks,
     upsertTask,
   ])
@@ -296,6 +324,7 @@ export function useAgentTasks({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
+          projectId,
           userInstruction: normalizedInstruction,
           executionMode: overrides?.executionMode ?? executionMode,
           requestedOutputCount:
@@ -322,6 +351,7 @@ export function useAgentTasks({
     [
       executionMode,
       getCanvasContext,
+      projectId,
       requestedOutputCount,
       registerSessionTask,
       selectedSkillId,
@@ -365,11 +395,11 @@ export function useAgentTasks({
       registerSessionTask(taskId)
       try {
         const response = await fetch(
-          `/api/agent/tasks/${encodeURIComponent(taskId)}/${action}`,
+          agentTaskActionUrl(taskId, projectId, action),
           {
             method: "POST",
-            headers: input ? { "content-type": "application/json" } : undefined,
-            body: input ? JSON.stringify(input) : undefined,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ projectId, ...input }),
           }
         )
         upsertTask(await readTaskResponse(response))
@@ -380,7 +410,7 @@ export function useAgentTasks({
         throw reason
       }
     },
-    [registerSessionTask, upsertTask]
+    [projectId, registerSessionTask, upsertTask]
   )
 
   return {

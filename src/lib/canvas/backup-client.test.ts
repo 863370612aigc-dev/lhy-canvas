@@ -9,6 +9,7 @@ import {
   createCurrentCanvasManualBackup,
   createCanvasBackupApiClient,
   executeCanvasRestore,
+  loadStoredServerCanvasIntoEmptyBrowser,
   persistReadyCanvasWorkspace,
   publishReadyCanvasMirror,
   resolveCanvasBoot,
@@ -172,6 +173,19 @@ describe("captureBrowserCanvas", () => {
 })
 
 describe("createCanvasBackupApiClient", () => {
+  it("adds the project scope header to every backup request", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      response({ state: null, pendingRestore: null }),
+    )
+    const client = createCanvasBackupApiClient({ fetcher, projectId: "project-123" })
+
+    await client.getState()
+
+    expect(fetcher.mock.calls[0][0]).toBe("/api/canvas-backups/state")
+    expect(new Headers(fetcher.mock.calls[0][1]?.headers).get("x-lhy-canvas-project"))
+      .toBe("project-123")
+  })
+
   it("uses only bounded same-origin backup endpoints and preserves typed failures", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
@@ -422,7 +436,7 @@ describe("resolveCanvasBoot", () => {
   it.each([
     ["empty", "ready"],
     ["equal", "ready"],
-    ["browser-new", "conflict"],
+    ["browser-new", "ready"],
     ["conflict", "conflict"],
   ] as const)("maps the %s comparison without activating mutations", async (status, expected) => {
     const log: string[] = []
@@ -477,6 +491,9 @@ describe("resolveCanvasBoot", () => {
         choices: ["use-browser", "use-server"],
       }
     })
+    api.publish = vi.fn(async ({ browser }) =>
+      storedState(captured.revision, browser.canvas, browser.versions)
+    )
 
     const result = await resolveCanvasBoot({
       api,
@@ -489,6 +506,14 @@ describe("resolveCanvasBoot", () => {
     })
 
     expect(result.state).toBe(expected)
+    if (status === "browser-new") {
+      expect(api.publish).toHaveBeenCalledWith({
+        browser: captured.browser,
+        baseRevision: null,
+        acknowledgement: "browser-new",
+      })
+      expect(result.serverState?.revision).toBe(captured.revision)
+    }
     expect(log.slice(0, 4)).toEqual([
       "capture-untouched",
       "rehydrate-versions",
@@ -497,6 +522,28 @@ describe("resolveCanvasBoot", () => {
     ])
     expect(log).toContain("compare")
     expect(log.at(-1)).toBe(`state:${expected}`)
+  })
+
+  it("falls back to the explicit browser choice when automatic first publish fails", async () => {
+    const captured = capturedWithRevision("a".repeat(64))
+    const api = restoreApi([])
+    api.getState = vi.fn(async () => ({ state: null, pendingRestore: null }))
+    api.compare = vi.fn(async () => ({
+      status: "browser-new" as const,
+      browserRevision: captured.revision,
+      serverRevision: null,
+      mutationsBlocked: true as const,
+      importAllowed: false as const,
+      choices: ["use-browser"] as ["use-browser"],
+    }))
+    api.publish = vi.fn(async () => {
+      throw new Error("disk unavailable")
+    })
+
+    const result = await resolveCanvasBoot({ api, capture: async () => captured })
+
+    expect(result.state).toBe("conflict")
+    expect(result.comparison?.status).toBe("browser-new")
   })
 
   it("surfaces a pending journal before comparison", async () => {
@@ -549,6 +596,28 @@ describe("resolveCanvasBoot", () => {
     })
     await boot
     expect(activate).toHaveBeenCalledOnce()
+  })
+})
+
+describe("loadStoredServerCanvasIntoEmptyBrowser", () => {
+  it("loads and verifies the server copy without overwriting or backing up an empty browser", async () => {
+    const revision = "b".repeat(64)
+    const api = restoreApi([])
+    const server = storedState(revision)
+    const adapter = {
+      parseCanvas: vi.fn(async () => ({ snapshot: "server" })),
+      loadParsedCanvas: vi.fn(async () => undefined),
+      clearHistory: vi.fn(),
+      captureRevision: vi.fn(async () => revision),
+      rehydrateVersions: vi.fn(),
+    }
+
+    await expect(loadStoredServerCanvasIntoEmptyBrowser({ api, serverState: server, adapter }))
+      .resolves.toEqual({ revision })
+    expect(api.publish).not.toHaveBeenCalled()
+    expect(api.createBackup).not.toHaveBeenCalled()
+    expect(adapter.loadParsedCanvas).toHaveBeenCalledWith({ snapshot: "server" })
+    expect(adapter.rehydrateVersions).toHaveBeenCalledWith(server.canvas)
   })
 })
 

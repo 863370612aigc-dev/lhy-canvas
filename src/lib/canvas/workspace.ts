@@ -469,8 +469,28 @@ export async function writeCanvasWorkspaceFile(
   return result.outcome === "saved"
 }
 
-export async function persistCanvasDocumentToWorkspace(content: string) {
-  const result = await writeCanvasWorkspaceFileOutcome([], "canvas.tldr", content)
+const WORKSPACE_PROJECT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/
+
+export function workspaceProjectDirectories(
+  projectId: string,
+  ...directories: string[]
+) {
+  if (projectId === "legacy") return directories
+  if (!WORKSPACE_PROJECT_ID_PATTERN.test(projectId)) {
+    throw new Error("项目 ID 无效")
+  }
+  return ["projects", projectId, ...directories]
+}
+
+export async function persistCanvasDocumentToWorkspace(
+  content: string,
+  projectId = "legacy"
+) {
+  const result = await writeCanvasWorkspaceFileOutcome(
+    workspaceProjectDirectories(projectId),
+    "canvas.tldr",
+    content
+  )
   if (result.outcome === "error") {
     notifyCanvasWorkspacePersistenceError("save-failed")
   } else if (result.outcome === "lost-permission") {
@@ -482,11 +502,12 @@ export async function persistCanvasDocumentToWorkspace(content: string) {
 export async function persistCanvasTextToWorkspace(
   id: string,
   title: string,
-  content: string
+  content: string,
+  projectId = "legacy"
 ) {
   const fileName = `${safeWorkspaceFileName(`${id}-${title}`, "canvas-note")}.md`
   return writeCanvasWorkspaceFile(
-    ["notes"],
+    workspaceProjectDirectories(projectId, "notes"),
     fileName,
     `# ${title}\n\n${content.trim()}\n`
   )

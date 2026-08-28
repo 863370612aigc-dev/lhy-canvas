@@ -24,7 +24,7 @@ describe("/api/canvas-backups/state", () => {
     fixture = await useRouteDataRoot("lhy-backup-state-route-")
     const candidateA = makeRouteCandidate("A")
 
-    const empty = await GET()
+    const empty = await GET(new Request("http://localhost/api/canvas-backups/state"))
     expect(empty.status).toBe(200)
     expectNoStore(empty)
     expect(await jsonBody(empty)).toEqual({ state: null, pendingRestore: null })
@@ -160,7 +160,7 @@ describe("/api/canvas-backups/state", () => {
     fixture = await useRouteDataRoot("lhy-backup-state-io-")
     process.env.LHY_CANVAS_DATA_DIR = process.cwd()
 
-    const response = await GET()
+    const response = await GET(new Request("http://localhost/api/canvas-backups/state"))
     const text = await response.text()
 
     expect(response.status).toBe(500)
@@ -169,4 +169,3 @@ describe("/api/canvas-backups/state", () => {
     expect(text).not.toContain(process.cwd())
   })
 })
-

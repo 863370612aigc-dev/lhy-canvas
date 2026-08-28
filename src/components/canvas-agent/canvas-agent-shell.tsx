@@ -52,7 +52,7 @@ import {
   parseAgentSidebarWidth,
 } from "@/lib/canvas/agent-sidebar-layout"
 import {
-  readConversationStartedAt,
+  readConversationSession,
   writeConversationStartedAt,
 } from "@/lib/canvas-agent/conversation-session"
 import type {
@@ -60,6 +60,7 @@ import type {
   AgentExecutionMode,
   AgentTask,
 } from "@/lib/canvas-agent/task-schema"
+import { LEGACY_PROJECT_ID } from "@/lib/projects/project"
 import type {
   DiscoveredSkill,
   SkillRecord,
@@ -95,6 +96,7 @@ import {
 } from "./use-agent-tasks"
 
 type CanvasAgentShellProps = {
+  projectId?: string
   open: boolean
   selectionKey: string
   getCanvasContext: () => AgentCanvasContext
@@ -776,6 +778,7 @@ function ThreadMessage() {
 }
 
 export function CanvasAgentShell({
+  projectId,
   open,
   selectionKey,
   getCanvasContext,
@@ -787,6 +790,7 @@ export function CanvasAgentShell({
   onForegroundTaskChange,
   onStartSlicing,
 }: CanvasAgentShellProps) {
+  const agentProjectId = projectId ?? LEGACY_PROJECT_ID
   const [sidebarWidth, setSidebarWidth] = useState(AGENT_SIDEBAR_DEFAULT_WIDTH)
   const [sidebarMaxWidth, setSidebarMaxWidth] = useState(AGENT_SIDEBAR_MAX_WIDTH)
   const sidebarWidthRef = useRef(AGENT_SIDEBAR_DEFAULT_WIDTH)
@@ -817,7 +821,8 @@ export function CanvasAgentShell({
   const [conversationStartedAt, setConversationStartedAt] = useState(() => {
     if (typeof window === "undefined") return ""
     try {
-      return readConversationStartedAt(window.sessionStorage)
+      return readConversationSession(window.sessionStorage, agentProjectId)
+        .conversationStartedAt
     } catch {
       return ""
     }
@@ -825,6 +830,18 @@ export function CanvasAgentShell({
   const [showHistory, setShowHistory] = useState(false)
   const imageImportInputRef = useRef<HTMLInputElement>(null)
   const sidebarResizeCleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const session = readConversationSession(window.sessionStorage, agentProjectId)
+      setConversationStartedAt(session.conversationStartedAt)
+      setShowHistory(session.showHistory)
+      setSelectedSkillId("")
+      setSelectedSkill(undefined)
+      setSelectedTextModel("")
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [agentProjectId])
 
   useEffect(() => {
     const syncWidth = () => {
@@ -958,6 +975,7 @@ export function CanvasAgentShell({
     confirmTask,
     retryTask,
   } = useAgentTasks({
+    projectId: agentProjectId,
     getCanvasContext,
     selectedSkillId,
     selectedTextModel,
@@ -1185,7 +1203,7 @@ export function CanvasAgentShell({
   const startNewConversation = () => {
     const startedAt = new Date().toISOString()
     try {
-      writeConversationStartedAt(window.sessionStorage, startedAt)
+      writeConversationStartedAt(window.sessionStorage, startedAt, agentProjectId)
     } catch {
       // Keep the new conversation in memory when browser storage is unavailable.
     }

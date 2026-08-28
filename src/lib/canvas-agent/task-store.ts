@@ -9,6 +9,7 @@ import {
 
 const AGENT_DIRECTORY = ".asui-agent"
 const TASK_DIRECTORY = "tasks"
+const LEGACY_PROJECT_ID = "legacy"
 
 type StoredAgentTask = {
   task: AgentTask
@@ -103,10 +104,14 @@ export async function createStoredAgentTask(task: AgentTask, root?: string) {
 
 export async function getStoredAgentTask(
   taskId: string,
-  root?: string
+  root?: string,
+  projectId?: string
 ): Promise<StoredAgentTask | null> {
   const parsedTaskId = agentTaskIdSchema.parse(taskId)
   const task = await readStoredTask(taskPath(parsedTaskId, root))
+  if (task && projectId && (task.projectId ?? LEGACY_PROJECT_ID) !== projectId) {
+    return null
+  }
   return task
     ? {
         task,
@@ -115,7 +120,7 @@ export async function getStoredAgentTask(
     : null
 }
 
-export async function listStoredAgentTasks(root?: string) {
+export async function listStoredAgentTasks(root?: string, projectId?: string) {
   const directory = tasksDirectory(root)
   let files: string[]
   try {
@@ -135,7 +140,11 @@ export async function listStoredAgentTasks(root?: string) {
     )
   ).filter((task): task is AgentTask => Boolean(task))
 
-  return tasks.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+  const scopedTasks = projectId
+    ? tasks.filter((task) => (task.projectId ?? LEGACY_PROJECT_ID) === projectId)
+    : tasks
+
+  return scopedTasks.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
 }
 
 export async function saveStoredAgentTask(

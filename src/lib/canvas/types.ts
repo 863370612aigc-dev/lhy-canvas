@@ -36,5 +36,5 @@ export type ReferenceImage = {
 export type CanvasSelection = {
   shapeId: string
   versionId?: string
-  kind: "holder" | "image" | "video" | "other"
+  kind: "holder" | "image" | "video" | "text" | "other"
 }

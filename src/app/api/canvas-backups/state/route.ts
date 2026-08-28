@@ -86,22 +86,22 @@ const stateRequestSchema = z.discriminatedUnion("action", [
     .strict(),
 ])
 
-export async function GET() {
-  return canvasBackupRoute(async () => {
+export async function GET(request: Request) {
+  return canvasBackupRoute(request, async (options) => {
     const [state, pendingRestore] = await Promise.all([
-      readCurrentCanvasState(),
-      readPendingCanvasRestore(),
+      readCurrentCanvasState(options),
+      readPendingCanvasRestore(options),
     ])
     return jsonResponse({ state, pendingRestore })
   })
 }
 
 export async function PUT(request: Request) {
-  return canvasBackupRoute(async () => {
+  return canvasBackupRoute(request, async (options) => {
     const input = stateRequestSchema.parse(
       await readJsonRequest(request, MAX_STATE_REQUEST_BYTES)
     )
-    if (await readPendingCanvasRestore()) {
+    if (await readPendingCanvasRestore(options)) {
       throw new RestoreServiceError(
         "restore-locked",
         "Canvas writes are blocked while restore is pending",
@@ -111,7 +111,8 @@ export async function PUT(request: Request) {
 
     if (input.action === "compare") {
       const comparison = await compareUntouchedBrowserCanvas(
-        input.browser ? toServiceCandidate(input.browser) : null
+        input.browser ? toServiceCandidate(input.browser) : null,
+        options,
       )
       return jsonResponse({ comparison })
     }
@@ -120,7 +121,7 @@ export async function PUT(request: Request) {
       baseRevision: input.baseRevision,
       acknowledgement: input.acknowledgement,
       ...toServiceCandidate(input.browser),
-    })
+    }, options)
     return jsonResponse({ state })
   })
 }
@@ -165,4 +166,3 @@ function decodeBase64(value: string) {
   if (bytes.toString("base64") !== value) throw new z.ZodError([])
   return new Uint8Array(bytes)
 }
-

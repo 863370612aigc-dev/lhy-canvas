@@ -49,30 +49,29 @@ const restoreRequestSchema = z.discriminatedUnion("action", [
     .strict(),
 ])
 
-export async function GET() {
-  return canvasBackupRoute(async () => {
-    const pending = await readPendingCanvasRestore()
+export async function GET(request: Request) {
+  return canvasBackupRoute(request, async (options) => {
+    const pending = await readPendingCanvasRestore(options)
     return jsonResponse({ pending })
   })
 }
 
 export async function POST(request: Request) {
-  return canvasBackupRoute(async () => {
+  return canvasBackupRoute(request, async (options) => {
     const input = restoreRequestSchema.parse(
       await readJsonRequest(request, MAX_SMALL_JSON_REQUEST_BYTES)
     )
     switch (input.action) {
       case "commit":
-        return jsonResponse({ restore: await commitCanvasRestore(input) })
+        return jsonResponse({ restore: await commitCanvasRestore(input, options) })
       case "continue":
-        return jsonResponse({ restore: await continueCanvasRestore(input) })
+        return jsonResponse({ restore: await continueCanvasRestore(input, options) })
       case "rollback":
-        return jsonResponse({ restore: await rollbackCanvasRestore(input) })
+        return jsonResponse({ restore: await rollbackCanvasRestore(input, options) })
       case "browser-imported":
-        return jsonResponse({ journal: await markCanvasRestoreBrowserImported(input) })
+        return jsonResponse({ journal: await markCanvasRestoreBrowserImported(input, options) })
       case "verify":
-        return jsonResponse({ journal: await verifyCanvasRestore(input) })
+        return jsonResponse({ journal: await verifyCanvasRestore(input, options) })
     }
   })
 }
-

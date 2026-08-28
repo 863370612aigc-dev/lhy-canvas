@@ -68,7 +68,7 @@ describe("/api/canvas-backups/restore", () => {
     fixture = await useRouteDataRoot("lhy-backup-restore-")
     const prepared = await prepareRestore()
 
-    const before = await GET()
+    const before = await GET(new Request("http://localhost/api/canvas-backups/restore"))
     expect(before.status).toBe(200)
     expect(await jsonBody(before)).toEqual({ pending: null })
 
@@ -80,7 +80,7 @@ describe("/api/canvas-backups/restore", () => {
     expect(committedBody.restore.journal.phase).toBe("server-committed")
     expect(committedBody.restore.revision).toBe(prepared.target.manifest.revision)
 
-    const pending = await GET()
+    const pending = await GET(new Request("http://localhost/api/canvas-backups/restore"))
     expect(await jsonBody(pending)).toMatchObject({
       pending: { id: committedBody.restore.journal.id, phase: "server-committed" },
     })
@@ -139,7 +139,7 @@ describe("/api/canvas-backups/restore", () => {
     )
     expect(verified.status).toBe(200)
     expect(await jsonBody(verified)).toMatchObject({ journal: { phase: "verified" } })
-    expect(await jsonBody(await GET())).toEqual({ pending: null })
+    expect(await jsonBody(await GET(new Request("http://localhost/api/canvas-backups/restore")))).toEqual({ pending: null })
 
     const reused = await commitPrepared(prepared)
     expect(reused.status).toBe(409)
@@ -203,7 +203,7 @@ describe("/api/canvas-backups/restore", () => {
     record.expiresAt = "2000-01-01T00:00:00.000Z"
     await writeFile(recordPath, JSON.stringify(record))
 
-    const pending = await GET()
+    const pending = await GET(new Request("http://localhost/api/canvas-backups/restore"))
 
     expect(pending.status).toBe(200)
     await expect(access(join(stagingRoot, activeId))).resolves.toBeUndefined()

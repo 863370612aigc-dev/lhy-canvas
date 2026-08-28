@@ -106,7 +106,17 @@ export function CanvasRecoveryGate({
             callback: onUseBrowser,
           },
         ]
-      : comparison?.status === "conflict"
+      : comparison?.status === "conflict" && comparison.reason === "browser-empty"
+        ? [
+            {
+              action: "use-server",
+              label: "恢复本机安全副本",
+              busyLabel: "正在恢复本机安全副本…",
+              retryLabel: "重试恢复本机安全副本",
+              callback: onUseServer,
+            },
+          ]
+        : comparison?.status === "conflict"
         ? [
             {
               action: "use-browser",
@@ -201,12 +211,16 @@ export function CanvasRecoveryGate({
     ? "恢复尚未完成"
     : comparison?.status === "browser-new"
       ? "确认首次画布保存"
-      : "选择要保留的画布"
+      : comparison?.status === "conflict" && comparison.reason === "browser-empty"
+        ? "恢复本机安全副本"
+        : "选择要保留的画布"
   const description = pendingRestore
     ? "上次恢复在完成校验前中断。继续恢复会把目标备份载入浏览器；回滚会恢复到操作前保存的画布。在处理完成前，画布编辑与自动保存保持暂停。"
     : comparison?.status === "browser-new"
       ? "浏览器中有尚未写入本机安全副本的画布。确认后，浏览器中的当前画布会成为本机安全副本，随后才会启用编辑与自动保存。"
-      : "浏览器中有未同步的画布，本机也有一份安全副本，两份画布内容不同。在选择前，画布编辑与自动保存保持暂停。"
+      : comparison?.status === "conflict" && comparison.reason === "browser-empty"
+        ? "浏览器中没有当前项目的画布，本机仍保留安全副本。恢复并校验完成后会自动启用编辑与保存。"
+        : "浏览器中有未同步的画布，本机也有一份安全副本，两份画布内容不同。在选择前，画布编辑与自动保存保持暂停。"
   const status = activeBusyAction
     ? choices.find(({ action }) => action === activeBusyAction)?.busyLabel ??
       "正在处理恢复操作…"
@@ -242,7 +256,7 @@ export function CanvasRecoveryGate({
           {description}
         </p>
 
-        {comparison?.status === "conflict" && !pendingRestore ? (
+        {comparison?.status === "conflict" && comparison.reason === "revision-mismatch" && !pendingRestore ? (
           <ul className="canvas-recovery-gate__impact-list">
             <li>
               使用浏览器画布：本机安全副本将被浏览器当前内容替换。

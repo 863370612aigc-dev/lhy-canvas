@@ -3,9 +3,8 @@ import { join } from "node:path"
 
 import {
   assertSafeUserDataPath,
-  ensureUserDataArea,
-  inspectUserDataArea,
 } from "../canvas/user-data-root"
+import { ensureCanvasBackupArea, inspectCanvasBackupArea } from "./project-scope"
 import { stableStringify } from "./schema"
 import { atomicWriteStoreFile, isMissing, storeNow } from "./store"
 import {
@@ -39,7 +38,7 @@ export async function readRestoreJournal(
   options: RestoreServiceOptions = {}
 ): Promise<RestoreJournal | null> {
   try {
-    const root = await inspectUserDataArea("journal", options)
+    const root = await inspectCanvasBackupArea("journal", options)
     const path = join(root, JOURNAL_FILE_NAME)
     await assertSafeUserDataPath(path, options)
     const parsed: unknown = JSON.parse(await readFile(path, "utf8"))
@@ -166,7 +165,7 @@ async function writeRestoreJournal(
   journal: RestoreJournal,
   options: RestoreServiceOptions
 ) {
-  const root = await ensureUserDataArea("journal", options)
+  const root = await ensureCanvasBackupArea("journal", options)
   const path = join(root, JOURNAL_FILE_NAME)
   await atomicWriteStoreFile(path, stableStringify(journal), options)
 }

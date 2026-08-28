@@ -79,7 +79,7 @@ describe("current canvas state", () => {
     await expect(compareUntouchedBrowserCanvas(null, fixture.options)).resolves.toMatchObject({
       status: "conflict",
       reason: "browser-empty",
-      choices: ["use-browser", "use-server"],
+      choices: ["use-server"],
       mutationsBlocked: true,
       importAllowed: false,
     })

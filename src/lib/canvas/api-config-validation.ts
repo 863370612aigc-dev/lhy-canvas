@@ -13,7 +13,7 @@ import type { ProviderPresetSlot } from "./provider-presets"
  * All checks are static. Nothing here contacts the provider.
  */
 
-export type ConfigIssueField = "baseUrl" | "model" | "apiKey" | "protocol"
+export type ConfigIssueField = "baseUrl" | "model" | "apiKey" | "protocol" | "projectId" | "location"
 
 export type ConfigIssue = {
   readonly field: ConfigIssueField
@@ -28,6 +28,8 @@ export type ApiConfigDraft = {
   readonly baseUrl: string
   readonly model: string
   readonly apiKey: string
+  readonly projectId?: string
+  readonly location?: string
   /** True when the slot comes from server environment variables. */
   readonly serverManaged?: boolean
 }
@@ -39,9 +41,9 @@ export type ApiConfigValidation = {
 
 /** Protocols that can serve each slot. Anthropic's API is text-only. */
 const SLOT_PROTOCOLS: Record<ProviderPresetSlot, readonly ProviderProtocol[]> = {
-  text: ["openai-compatible", "anthropic", "vertex-express"],
-  image: ["openai-compatible", "vertex-express"],
-  video: ["openai-compatible", "vertex-express"],
+  text: ["openai-compatible", "anthropic", "vertex-project", "vertex-express"],
+  image: ["openai-compatible", "vertex-project", "vertex-express"],
+  video: ["openai-compatible", "vertex-project", "vertex-express"],
 }
 
 const SLOT_LABEL: Record<ProviderPresetSlot, string> = {
@@ -147,6 +149,23 @@ export function validateApiConfigDraft(draft: ApiConfigDraft): ApiConfigValidati
       level: "error",
       message: `该协议不支持${SLOT_LABEL[draft.slot]}生成，请改选其他服务商`,
     })
+  }
+
+  if (draft.protocol === "vertex-project") {
+    if (!draft.projectId?.trim() || !/^[a-z][a-z0-9-]{4,62}$/.test(draft.projectId.trim())) {
+      issues.push({
+        field: "projectId",
+        level: "error",
+        message: "请填写正确的 Google Cloud Project ID",
+      })
+    }
+    if (!draft.location?.trim() || !/^[a-z0-9-]{2,63}$/.test(draft.location.trim())) {
+      issues.push({
+        field: "location",
+        level: "error",
+        message: "请填写 Vertex Location，例如 global",
+      })
+    }
   }
 
   return {

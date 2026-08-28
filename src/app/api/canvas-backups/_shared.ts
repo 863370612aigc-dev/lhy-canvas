@@ -6,6 +6,7 @@ import { cleanupExpiredRestoreStaging } from "@/lib/canvas-backup/restore"
 import { BackupContractError } from "@/lib/canvas-backup/schema"
 import { DEFAULT_BACKUP_LIMITS } from "@/lib/canvas-backup/zip-metadata"
 import { CanvasAssetError } from "@/lib/canvas/asset-storage"
+import { validateCanvasProjectId, type CanvasProjectScopeOptions } from "@/lib/canvas-backup/project-scope"
 import { resolveUserDataRoot, UserDataRootError } from "@/lib/canvas/user-data-root"
 
 export const MAX_SMALL_JSON_REQUEST_BYTES = 64 * 1024
@@ -38,16 +39,24 @@ export class CanvasBackupRouteError extends Error {
 }
 
 export async function canvasBackupRoute(
-  operation: () => Promise<Response>
+  request: Request | undefined,
+  operation: (options: CanvasProjectScopeOptions) => Promise<Response>
 ): Promise<Response> {
   try {
     resolveUserDataRoot()
+    let projectId: string | undefined
     try {
-      await cleanupExpiredRestoreStaging()
+      projectId = validateCanvasProjectId(request?.headers.get("x-lhy-canvas-project")?.trim())
+    } catch {
+      throw new CanvasBackupRouteError("invalid-project-id", "Canvas project id is invalid", 400)
+    }
+    const options = projectId ? { projectId } : {}
+    try {
+      await cleanupExpiredRestoreStaging(options)
     } catch (error) {
       if (!isMissing(error)) throw error
     }
-    return withNoStore(await operation())
+    return withNoStore(await operation(options))
   } catch (error) {
     return errorResponse(error)
   }

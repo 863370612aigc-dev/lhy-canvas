@@ -8,11 +8,13 @@ import {
   InvalidAgentTaskConfirmationError,
 } from "../../../../../../lib/canvas-agent/task-operations"
 import { AgentTaskNotFoundError } from "../../../../../../lib/canvas-agent/task-store"
+import { agentProjectIdSchema } from "../../../../../../lib/canvas-agent/task-schema"
 
 export const runtime = "nodejs"
 
 const requestSchema = z
   .object({
+    projectId: agentProjectIdSchema,
     width: z.number().int().min(64).max(8192).optional(),
     height: z.number().int().min(64).max(8192).optional(),
   })

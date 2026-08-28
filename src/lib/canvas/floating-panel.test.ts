@@ -5,10 +5,19 @@ import {
   generationPanelScaleForZoom,
   generationPanelWidthForViewport,
   getDockedPanelRevealBounds,
+  hasFloatingGenerationPanel,
   placeFloatingPanel,
 } from "./floating-panel"
 
 describe("placeFloatingPanel", () => {
+  it("keeps the composer attached to every generative node selection", () => {
+    expect(hasFloatingGenerationPanel("holder")).toBe(true)
+    expect(hasFloatingGenerationPanel("text")).toBe(true)
+    expect(hasFloatingGenerationPanel("video")).toBe(true)
+    expect(hasFloatingGenerationPanel("image")).toBe(false)
+    expect(hasFloatingGenerationPanel(undefined)).toBe(false)
+  })
+
   it("keeps the docked composer useful without letting it dominate the canvas", () => {
     expect(generationPanelWidthForViewport(1600)).toBe(640)
     expect(generationPanelWidthForViewport(1200)).toBe(552)

@@ -123,6 +123,7 @@
   --canvas-connector-invalid: var(--destructive);
   --canvas-terminal-fill: color-mix(in srgb, var(--background) 88%, var(--card));
   --canvas-border-thin: 1px;
+  --canvas-node-frame-stroke: 1px;
   --canvas-focus-ring: 2px;
   --canvas-space-1: 4px;
   --canvas-space-1-25: 5px;
@@ -184,6 +185,7 @@
   --canvas-z-rail: 400;
   --canvas-z-panel: 500;
   --canvas-z-dialog: 600;
+  --canvas-z-dialog-menu: 610;
   --canvas-project-logo-size: 22px;
   --canvas-project-header-max-width: 260px;
   --canvas-composer-scale: 1;
@@ -197,7 +199,6 @@
   --canvas-agent-reference-max: 68px;
   --canvas-node-writing-min-width: 160px;
   --canvas-node-writing-min-height: 130px;
-  --canvas-model-max-width: 176px;
   --canvas-add-menu-width: 232px;
   --canvas-add-menu-max-height: calc(100dvh - 16px);
   --canvas-add-trigger-min-height: 96px;
@@ -533,7 +534,7 @@
   .canvas-surface .asui-node-frame .tl-frame__body {
     fill: #171719 !important;
     stroke: #393842 !important;
-    stroke-width: 6px !important;
+    stroke-width: var(--canvas-node-frame-stroke) !important;
     rx: 30px !important;
     ry: 30px !important;
   }
@@ -544,7 +545,7 @@
   }
 
   .canvas-surface .asui-node-frame.asui-node-frame--slice .tl-frame__body {
-    stroke-width: 2px !important;
+    stroke-width: var(--canvas-node-frame-stroke) !important;
     rx: 8px !important;
     ry: 8px !important;
   }
@@ -565,7 +566,7 @@
   .canvas-surface .asui-agent-prompt-frame .tl-frame__body {
     fill: #18181a !important;
     stroke: #3b3b42 !important;
-    stroke-width: 2px !important;
+    stroke-width: var(--canvas-node-frame-stroke) !important;
     rx: 18px !important;
     ry: 18px !important;
   }
@@ -583,6 +584,25 @@
     scrollbar-gutter: stable;
     border-radius: 18px;
     color: #cacacf;
+  }
+
+  .asui-agent-prompt-card {
+    position: relative;
+    min-height: 100%;
+  }
+
+  .asui-agent-prompt-editor {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 100%;
+    height: 100%;
+    resize: none;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: #e7e7ea;
+    padding: 28px 30px 34px;
+    font: 13px/1.75 var(--font-geist-sans), sans-serif;
   }
 
   .asui-agent-prompt-document {
@@ -652,7 +672,7 @@
   .canvas-surface .asui-text-node-frame .tl-frame__body {
     fill: var(--canvas-node-fill) !important;
     stroke: var(--canvas-node-border) !important;
-    stroke-width: 2px !important;
+    stroke-width: var(--canvas-node-frame-stroke) !important;
     rx: var(--canvas-radius-node) !important;
     ry: var(--canvas-radius-node) !important;
     filter: drop-shadow(var(--canvas-node-shadow));
@@ -677,7 +697,7 @@
   .canvas-surface .asui-script-node-frame .tl-frame__body {
     fill: #121418 !important;
     stroke: #4a505a !important;
-    stroke-width: 3px !important;
+    stroke-width: var(--canvas-node-frame-stroke) !important;
     rx: 24px !important;
     ry: 24px !important;
     filter: drop-shadow(0 18px 34px rgb(0 0 0 / 24%));
@@ -1002,7 +1022,7 @@
   .canvas-surface .asui-3d-preview-frame .tl-frame__body {
     fill: #111214 !important;
     stroke: #3b3c41 !important;
-    stroke-width: 3px !important;
+    stroke-width: var(--canvas-node-frame-stroke) !important;
     rx: 30px !important;
     ry: 30px !important;
   }
@@ -1780,6 +1800,185 @@
     transform: scale(1);
   }
 
+  .provider-workbench {
+    display: grid;
+    grid-template-columns: 210px minmax(0, 1fr);
+    align-items: start;
+    gap: var(--canvas-space-4);
+  }
+
+  .provider-workbench__connections {
+    position: sticky;
+    top: 0;
+    overflow: hidden;
+    border: var(--canvas-border-thin) solid color-mix(in srgb, var(--foreground) 10%, transparent);
+    border-radius: var(--canvas-radius-node);
+    background: color-mix(in srgb, var(--muted) 28%, transparent);
+    padding: var(--canvas-space-2);
+  }
+
+  .provider-workbench__connections-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--canvas-space-2);
+    padding: var(--canvas-space-1) var(--canvas-space-1) var(--canvas-space-2);
+  }
+
+  .provider-workbench__connections-header > div {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: var(--canvas-space-1-5);
+  }
+
+  .provider-workbench__connections-header strong {
+    overflow: hidden;
+    color: var(--foreground);
+    font-size: var(--canvas-font-caption);
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .provider-workbench__connections-header span {
+    color: var(--muted-foreground);
+    font-size: 10px;
+  }
+
+  .provider-workbench__connections-header > button {
+    min-height: 26px;
+    flex: 0 0 auto;
+    border: var(--canvas-border-thin) solid color-mix(in srgb, var(--foreground) 11%, transparent);
+    border-radius: var(--canvas-radius-control);
+    padding: 0 var(--canvas-space-2);
+    background: color-mix(in srgb, var(--foreground) 4%, transparent);
+    color: var(--foreground);
+    font-size: 11px;
+    transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+  }
+
+  .provider-workbench__connections-header > button:hover,
+  .provider-workbench__connections-header > button:focus-visible {
+    border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+    background: color-mix(in srgb, var(--primary) 8%, transparent);
+    color: var(--primary);
+    outline: none;
+  }
+
+  .provider-workbench__connection-list {
+    display: grid;
+    max-height: 430px;
+    gap: var(--canvas-space-1);
+    overflow-y: auto;
+  }
+
+  .provider-workbench__connection-list > button {
+    display: grid;
+    min-width: 0;
+    gap: var(--canvas-space-1);
+    border: var(--canvas-border-thin) solid transparent;
+    border-radius: var(--canvas-radius-control);
+    padding: var(--canvas-space-2) var(--canvas-space-2-5);
+    background: transparent;
+    color: var(--foreground);
+    text-align: left;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+
+  .provider-workbench__connection-list > button:hover,
+  .provider-workbench__connection-list > button:focus-visible,
+  .provider-workbench__connection-list > button.is-editing {
+    border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+    background: color-mix(in srgb, var(--foreground) 5%, transparent);
+    outline: none;
+  }
+
+  .provider-workbench__connection-list > button.is-active {
+    border-color: color-mix(in srgb, var(--primary) 24%, transparent);
+    background: color-mix(in srgb, var(--primary) 7%, transparent);
+  }
+
+  .provider-workbench__connection-title {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--canvas-space-1-5);
+  }
+
+  .provider-workbench__connection-title i {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--foreground) 24%, transparent);
+  }
+
+  .provider-workbench__connection-list > button.is-active .provider-workbench__connection-title i {
+    background: var(--primary);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--primary) 58%, transparent);
+  }
+
+  .provider-workbench__connection-title strong,
+  .provider-workbench__connection-list small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .provider-workbench__connection-title strong {
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .provider-workbench__connection-title em {
+    border-radius: 999px;
+    padding: 1px 5px;
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    color: var(--primary);
+    font-size: 9px;
+    font-style: normal;
+  }
+
+  .provider-workbench__connection-list small {
+    padding-left: calc(6px + var(--canvas-space-1-5));
+    color: var(--muted-foreground);
+    font-family: var(--font-geist-mono), monospace;
+    font-size: 9px;
+  }
+
+  .provider-workbench__empty {
+    padding: var(--canvas-space-4) var(--canvas-space-2);
+    color: var(--muted-foreground);
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  .provider-workbench__editor {
+    min-width: 0;
+  }
+
+  @media (max-width: 760px) {
+    .provider-workbench {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .provider-workbench__connections {
+      position: static;
+    }
+
+    .provider-workbench__connection-list {
+      display: flex;
+      max-height: none;
+      overflow-x: auto;
+    }
+
+    .provider-workbench__connection-list > button {
+      width: 180px;
+      flex: 0 0 180px;
+    }
+  }
+
   .video-model-directory {
     margin-top: var(--canvas-space-5);
     overflow: hidden;
@@ -1922,7 +2121,11 @@
   }
 
   .api-model-catalog__row {
-    @apply grid min-h-11 grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-background/60;
+    @apply grid min-h-10 grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-background/60;
+  }
+
+  .api-model-catalog__row.is-text {
+    @apply grid-cols-[minmax(0,1fr)_auto_auto_auto_auto];
   }
 
   .api-model-catalog__model {
@@ -1953,8 +2156,68 @@
     @apply min-w-[58px] rounded-lg px-2 text-[10px];
   }
 
+  .api-model-catalog__health {
+    @apply min-w-[64px] rounded-lg px-2 text-[10px];
+  }
+
+  .api-model-catalog__health.is-available {
+    @apply border-primary/30 bg-primary/10 text-primary;
+  }
+
+  .api-model-catalog__health.is-unavailable {
+    @apply border-destructive/30 bg-destructive/10 text-destructive;
+  }
+
   .api-model-catalog__limit {
     @apply border-t px-3 py-2 text-[10px] text-muted-foreground;
+  }
+
+  @media (max-width: 520px) {
+    .api-model-catalog__header {
+      @apply px-2.5 py-2.5;
+    }
+
+    .api-model-catalog__search {
+      @apply mx-2 mt-2;
+    }
+
+    .api-model-catalog__list {
+      @apply p-1;
+    }
+
+    .api-model-catalog__row,
+    .api-model-catalog__row.is-text {
+      grid-template-columns: minmax(72px, 1fr) auto auto auto;
+      gap: 4px;
+      min-width: 0;
+      padding: 4px;
+    }
+
+    .api-model-catalog__status {
+      display: none;
+    }
+
+    .api-model-catalog__model {
+      font-size: 10px;
+    }
+
+    .api-model-catalog__modalities {
+      gap: 2px;
+    }
+
+    .api-model-catalog__modalities > button {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      font-size: 9px;
+    }
+
+    .api-model-catalog__confirm,
+    .api-model-catalog__health {
+      min-width: 48px;
+      padding-inline: 4px;
+      font-size: 9px;
+    }
   }
 
   .canvas-toast {
@@ -3333,45 +3596,63 @@
     @apply mt-2 flex min-h-8 items-center gap-1.5 text-[12px];
   }
 
-  .generation-panel-add-button,
   .generation-panel-cutout-button {
     @apply size-8 shrink-0 rounded-full border bg-secondary text-secondary-foreground hover:border-primary/35 hover:bg-accent hover:text-accent-foreground;
   }
 
-  .generation-panel-reference-strip {
-    @apply mt-2 flex min-w-0 items-center gap-1.5 overflow-x-auto overflow-y-hidden;
+  /* Preparation chips sit above the prompt: they change what the generation is
+     about, so they are read before the sentence, not after it. */
+  .composer-tool-chips {
+    @apply flex min-w-0 flex-wrap items-center gap-1.5 px-1 pb-0.5 pt-0.5;
   }
 
-  .generation-panel-reference-strip::-webkit-scrollbar {
-    @apply h-1;
+  .composer-tool-chip {
+    @apply flex h-6 shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 text-[11px] leading-none text-muted-foreground transition-colors hover:border-white/20 hover:bg-white/[0.09] hover:text-foreground;
   }
 
-  .generation-panel-reference-strip::-webkit-scrollbar-thumb {
-    @apply rounded-full bg-white/15;
+  .composer-tool-chip.is-disabled {
+    @apply cursor-not-allowed opacity-40 hover:border-white/10 hover:bg-white/[0.04] hover:text-muted-foreground;
   }
 
-  .generation-panel-reference-thumb {
-    @apply relative size-9 shrink-0 overflow-hidden rounded-lg bg-muted;
+  .composer-source-chips {
+    @apply flex min-w-0 flex-wrap items-start gap-2 px-1 pt-1.5;
   }
 
-  .generation-panel-reference-thumb img,
-  .generation-panel-reference-thumb video {
+  /* The ordinal is the whole point of the chip: a prompt can say "参考 2 的构图"
+     only if the number is legible without hovering, so it overhangs the tile
+     rather than sitting inside it. */
+  .composer-source-chip {
+    @apply relative block size-9 shrink-0;
+  }
+
+  .composer-source-chip__tile {
+    @apply flex size-full items-center justify-center overflow-hidden rounded-[10px] border border-white/10 bg-white/[0.06] text-muted-foreground;
+  }
+
+  .composer-source-chip__tile img,
+  .composer-source-chip__tile video {
     @apply size-full object-cover;
   }
 
-  .generation-panel-reference-type {
-    @apply absolute bottom-0.5 left-0.5 flex size-4 items-center justify-center rounded-full bg-black/55 text-white;
+  .composer-source-chip__index {
+    @apply pointer-events-none absolute -left-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-foreground px-1 text-[10px] font-medium leading-4 text-background;
   }
 
-  .generation-panel-reference-badge {
-    @apply absolute right-0.5 top-0.5 flex size-4 items-center justify-center rounded-full bg-black/55 text-[10px] font-medium leading-none text-white;
+  .composer-source-chip[data-state="stale"] .composer-source-chip__tile {
+    border-color: color-mix(in srgb, var(--flow-stale) 55%, transparent);
   }
 
-  .generation-panel-reference-remove {
-    @apply absolute inset-0 hidden items-center justify-center bg-black/35 text-white;
+  .composer-source-chip[data-state="missing"] .composer-source-chip__tile,
+  .composer-source-chip[data-state="pending"] .composer-source-chip__tile {
+    @apply opacity-50;
+    border-style: dashed;
   }
 
-  .generation-panel-reference-thumb:hover .generation-panel-reference-remove {
+  .composer-source-chip__remove {
+    @apply absolute inset-0 hidden items-center justify-center rounded-[10px] bg-black/45 text-white;
+  }
+
+  .composer-source-chip:hover .composer-source-chip__remove {
     @apply flex;
   }
 
@@ -3646,14 +3927,6 @@
 
   .video-node-link-layer .is-data-link.is-missing {
     color: var(--flow-missing);
-  }
-
-  .node-connector-menu {
-    @apply absolute z-[1001] grid min-w-44 -translate-y-1/2 gap-0.5 rounded-xl border bg-popover p-1.5 text-sm text-popover-foreground shadow-xl;
-  }
-
-  .node-connector-menu button {
-    @apply flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground;
   }
 
   .canvas-data-input-menu {
@@ -3987,7 +4260,9 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border: var(--canvas-border-thin) solid var(--canvas-node-border);
+  /* The tldraw frame owns the node outline; keeping a card border here would
+     render a second, heavier line just inside the hairline frame. */
+  border: 0;
   border-radius: var(--canvas-radius-node);
   background: var(--canvas-node-fill);
   color: var(--foreground);
@@ -4208,41 +4483,6 @@
 .canvas-node-resize-handle:hover::after,
 .canvas-node-resize-handle:focus-visible::after {
   background: var(--primary);
-}
-
-.text-node-card__footer {
-  display: flex;
-  min-height: calc(var(--canvas-control-row) - var(--canvas-focus-ring));
-  align-items: center;
-  gap: var(--canvas-space-2-5);
-  border-top: var(--canvas-border-thin) solid color-mix(in srgb, var(--foreground) 8%, transparent);
-  background: transparent;
-  padding: var(--canvas-space-1-75) var(--canvas-space-3-5);
-}
-
-.text-node-card__footer label {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--canvas-space-1-5);
-  color: var(--muted-foreground);
-  font-size: var(--canvas-font-caption);
-}
-
-.text-node-card__footer select {
-  min-width: 0;
-  max-width: var(--canvas-model-max-width);
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--flow-text);
-  font: var(--canvas-font-micro) var(--font-geist-mono), monospace;
-  text-overflow: ellipsis;
-}
-
-.text-node-card__footer select:focus-visible {
-  border-radius: var(--canvas-space-1-25);
-  box-shadow: 0 0 0 var(--canvas-focus-ring) color-mix(in srgb, var(--flow-text) 45%, transparent);
 }
 
 .canvas-node-shell {
@@ -4651,13 +4891,11 @@
 }
 
 .dark-select__listbox {
-  position: absolute;
-  z-index: var(--canvas-z-app-menu);
-  inset-block-start: calc(100% + var(--canvas-space-1-5));
-  inset-inline: 0;
+  position: fixed;
+  z-index: var(--canvas-z-dialog-menu);
   display: grid;
   gap: var(--canvas-space-1);
-  max-height: min(22rem, 48dvh);
+  max-height: min(22rem, calc(100dvh - 16px));
   overflow-y: auto;
   border: var(--canvas-border-thin) solid var(--border);
   border-radius: var(--canvas-radius-input);
@@ -4669,13 +4907,40 @@
 
 .dark-select__listbox button {
   display: flex;
-  min-height: var(--canvas-control-hit);
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
   align-items: center;
   justify-content: space-between;
   gap: var(--canvas-space-2);
   border-radius: var(--canvas-radius-control);
-  padding: var(--canvas-space-2) var(--canvas-space-2-5);
+  padding: 0 var(--canvas-space-2-5);
   text-align: left;
+  white-space: nowrap;
+}
+
+.dark-select__listbox button > span {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--canvas-space-2);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.dark-select__listbox button strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dark-select__listbox button small {
+  flex: 0 1 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dark-select__listbox button:hover,
@@ -4684,6 +4949,42 @@
   background: var(--accent);
   color: var(--accent-foreground);
   outline: none;
+}
+
+.generation-panel-model-item .dark-select {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.generation-panel-model-item .dark-select__trigger {
+  min-height: var(--canvas-control-lg);
+  min-width: 0;
+  gap: var(--canvas-space-1);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--canvas-radius-pill);
+  background: transparent;
+  padding: 0;
+  color: var(--primary);
+}
+
+.generation-panel-model-item .dark-select__trigger > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.generation-panel-model-item .dark-select__trigger strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--canvas-font-caption);
+}
+
+.generation-panel-model-item .dark-select__trigger:focus-visible {
+  outline-offset: -1px;
 }
 
 .image-generation-settings {
@@ -4816,6 +5117,7 @@
 }
 
 .canvas-project-header__name,
+.canvas-project-header__project-menu-trigger,
 .canvas-project-header__menu-trigger {
   min-height: var(--canvas-control-md);
   border-radius: var(--canvas-radius-control);
@@ -4830,6 +5132,16 @@
   text-overflow: ellipsis;
 }
 
+.canvas-project-header__project-menu-trigger {
+  display: flex;
+  width: var(--canvas-control-md);
+  flex: 0 0 var(--canvas-control-md);
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--muted-foreground);
+}
+
 .canvas-project-header__menu-trigger {
   display: flex;
   flex: 0 0 auto;
@@ -4839,6 +5151,8 @@
 
 .canvas-project-header__name:hover,
 .canvas-project-header__name:focus-visible,
+.canvas-project-header__project-menu-trigger:hover,
+.canvas-project-header__project-menu-trigger:focus-visible,
 .canvas-project-header__menu-trigger:hover,
 .canvas-project-header__menu-trigger:focus-visible {
   background: var(--accent);
@@ -5106,14 +5420,118 @@
   color: color-mix(in srgb, var(--flow-stale) 78%, white);
 }
 
+/* The menu that continues a connector drag. It is anchored at the drop point
+   and vertically centred on it, so it reads as the end of the gesture rather
+   than as a panel that appeared somewhere nearby. */
+.node-connector-menu {
+  position: absolute;
+  z-index: var(--canvas-z-node-port-menu);
+  display: grid;
+  min-width: 192px;
+  transform: translateY(-50%);
+  gap: 1px;
+  border: var(--canvas-border-thin) solid #323137;
+  border-radius: var(--canvas-radius-menu);
+  background: #1b1b1e;
+  padding: var(--canvas-space-1-5);
+  color: #ececf0;
+  box-shadow: 0 22px 64px rgb(0 0 0 / 48%), inset 0 1px 0 rgb(255 255 255 / 4%);
+}
+
+.node-connector-menu[data-side="left"] {
+  transform: translateY(-50%);
+}
+
 .node-connector-menu__label {
   padding: var(--canvas-space-1-75) var(--canvas-space-2-5) var(--canvas-space-1-25);
   color: var(--muted-foreground);
   font-size: var(--canvas-font-caption);
 }
 
-.node-connector-menu button {
-  justify-content: flex-start;
+.node-connector-menu__slot {
+  position: relative;
+}
+
+.node-connector-menu__item {
+  display: flex;
+  width: 100%;
+  min-height: var(--canvas-chrome-control);
+  align-items: center;
+  gap: var(--canvas-space-2-5);
+  border-radius: var(--canvas-radius-control);
+  padding: 0 var(--canvas-space-2-5);
+  color: #d4d3db;
+  font-size: var(--canvas-font-body);
+  text-align: left;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.node-connector-menu__item:hover:not(.is-disabled),
+.node-connector-menu__item.is-open,
+.node-connector-menu__item:focus-visible {
+  background: rgb(255 255 255 / 8%);
+  color: #fff;
+  outline: none;
+}
+
+/* Planned targets stay listed so the menu's shape does not shift as they land,
+   but they must not read as merely inactive-right-now. */
+.node-connector-menu__item.is-disabled {
+  cursor: not-allowed;
+  color: #6f6e77;
+}
+
+.node-connector-menu__item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-connector-menu__badge {
+  flex-shrink: 0;
+  border-radius: var(--canvas-radius-pill);
+  background: rgb(255 255 255 / 8%);
+  padding: 1px var(--canvas-space-1-5);
+  color: #97979f;
+  font-size: var(--canvas-font-micro);
+  line-height: 1.5;
+}
+
+.node-connector-menu__badge[data-stage="NEW"] {
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+  color: color-mix(in srgb, var(--primary) 82%, white);
+}
+
+.node-connector-menu__chevron {
+  flex-shrink: 0;
+  color: #6f6e77;
+}
+
+.node-connector-menu__submenu {
+  position: absolute;
+  top: calc(var(--canvas-space-1-5) * -1);
+  left: 100%;
+  z-index: 1;
+  display: grid;
+  min-width: 152px;
+  gap: 1px;
+  margin-left: var(--canvas-space-2);
+  border: var(--canvas-border-thin) solid #323137;
+  border-radius: var(--canvas-radius-menu);
+  background: #1b1b1e;
+  padding: var(--canvas-space-1-5);
+  box-shadow: 0 22px 64px rgb(0 0 0 / 48%);
+}
+
+/* Near the right edge the parent menu already flipped; the submenu follows it
+   so the pair never straddles the viewport boundary. */
+.node-connector-menu[data-side="left"] .node-connector-menu__submenu {
+  right: 100%;
+  left: auto;
+  margin-right: var(--canvas-space-2);
+  margin-left: 0;
 }
 
 @media (max-width: 820px) {
@@ -5128,6 +5546,16 @@
     margin: 0;
     border-radius: var(--canvas-agent-radius);
     z-index: var(--canvas-z-rail);
+  }
+
+  @media (max-width: 420px) {
+    .dark-select__listbox {
+      max-width: calc(100vw - 16px);
+    }
+
+    .dark-select__listbox button {
+      padding-inline: var(--canvas-space-2);
+    }
   }
 
   .canvas-agent-resize-handle {

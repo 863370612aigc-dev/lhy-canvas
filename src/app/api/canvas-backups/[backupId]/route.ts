@@ -25,10 +25,10 @@ const itemQuerySchema = z
   .strict()
 
 export async function GET(request: Request, context: RouteContext) {
-  return canvasBackupRoute(async () => {
+  return canvasBackupRoute(request, async (options) => {
     const { backupId } = paramsSchema.parse(await context.params)
     const query = parseStrictQuery(request, itemQuerySchema)
-    const stored = await getStoredCanvasBackup(backupId)
+    const stored = await getStoredCanvasBackup(backupId, options)
     if (query.download !== "1") return jsonResponse({ backup: stored.summary })
 
     return withNoStore(
@@ -44,4 +44,3 @@ export async function GET(request: Request, context: RouteContext) {
     )
   })
 }
-

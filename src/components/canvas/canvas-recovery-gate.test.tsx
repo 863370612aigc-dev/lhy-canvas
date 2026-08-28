@@ -31,6 +31,16 @@ const conflict: Extract<UntouchedCanvasComparison, { status: "conflict" }> = {
   choices: ["use-browser", "use-server"],
 }
 
+const browserEmpty: Extract<UntouchedCanvasComparison, { status: "conflict" }> = {
+  status: "conflict",
+  reason: "browser-empty",
+  browserRevision: null,
+  serverRevision: "server-revision",
+  mutationsBlocked: true,
+  importAllowed: false,
+  choices: ["use-server"],
+}
+
 const pendingRestore: RestoreJournal = {
   format: "lhy-canvas-restore-journal",
   schemaVersion: 1,
@@ -101,6 +111,23 @@ describe("CanvasRecoveryGate", () => {
     expect(onUseBrowser).toHaveBeenCalledTimes(1)
     await user.click(screen.getByRole("button", { name: "使用本机安全副本" }))
     expect(onUseServer).toHaveBeenCalledTimes(1)
+  })
+
+  it("never offers to overwrite the only local safety copy when the browser is empty", () => {
+    render(
+      <CanvasRecoveryGate
+        comparison={browserEmpty}
+        pendingRestore={null}
+        onUseBrowser={vi.fn()}
+        onUseServer={vi.fn()}
+        onContinueRestore={vi.fn()}
+        onRollbackRestore={vi.fn()}
+      />
+    )
+
+    expect(screen.getByRole("alertdialog", { name: "恢复本机安全副本" })).not.toBeNull()
+    expect(screen.getByRole("button", { name: "恢复本机安全副本" })).not.toBeNull()
+    expect(screen.queryByRole("button", { name: "使用浏览器画布" })).toBeNull()
   })
 
   it("prioritizes a pending journal and offers continue or rollback", async () => {

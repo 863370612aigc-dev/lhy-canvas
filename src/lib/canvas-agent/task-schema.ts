@@ -9,6 +9,13 @@ export const agentTaskIdSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/)
 
+export const agentProjectIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/)
+
 export const agentTaskStatusSchema = z.enum([
   "queued",
   "understanding",
@@ -185,6 +192,7 @@ export const agentArtifactSchema = z.discriminatedUnion("kind", [
 
 export const agentTaskSchema = z.object({
   id: agentTaskIdSchema,
+  projectId: agentProjectIdSchema.optional(),
   revision: z.number().int().nonnegative(),
   source: z.literal("asui-canvas-agent"),
   status: agentTaskStatusSchema,

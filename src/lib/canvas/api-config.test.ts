@@ -21,6 +21,7 @@ describe("api config", () => {
   it("falls back to defaults for empty or invalid config", () => {
     expect(parseApiConfig(null)).toEqual(DEFAULT_API_CONFIG)
     expect(parseApiConfig("{broken")).toEqual(DEFAULT_API_CONFIG)
+    expect(DEFAULT_API_CONFIG.model).toBe("")
   })
 
   it("parses partial saved config safely", () => {
@@ -90,6 +91,20 @@ describe("api config", () => {
     expect(saved).not.toContain("image-secret")
     expect(saved).not.toContain("video-secret")
     expect(JSON.parse(saved)).toMatchObject({ textApiKey: "", apiKey: "", videoApiKey: "" })
+  })
+
+  it("preserves active provider connection ids for connection-scoped model catalogs", () => {
+    const parsed = parseApiConfig(JSON.stringify({
+      textConnectionId: "text-connection",
+      imageConnectionId: "image-connection",
+      videoConnectionId: "video-connection",
+    }))
+
+    expect(parsed).toMatchObject({
+      textConnectionId: "text-connection",
+      imageConnectionId: "image-connection",
+      videoConnectionId: "video-connection",
+    })
   })
 
   it("keeps server readiness only in page memory so reloads cannot trust a dead process", () => {

@@ -8,6 +8,7 @@ import type { ImageVersion } from "@/lib/canvas/types"
 
 import { normalizeImageModelName } from "../../../../lib/canvas/api-config"
 import { resolveProviderConfig } from "../../../../lib/server/provider-config"
+import { providerUpstreamErrorMessage } from "../../../../lib/server/provider-upstream-error"
 import { validateJsonSameOriginWrite } from "../../../../lib/server/request-security"
 
 const publicImageSourceSchema = z.string().max(20_000_000)
@@ -97,7 +98,7 @@ type OpenAIImageResponse = {
   object?: string
 }
 
-type ImageProvider = "openai-compatible" | "openrouter" | "vertex-express"
+type ImageProvider = "openai-compatible" | "openrouter" | "vertex-project" | "vertex-express"
 
 const normalizeBaseUrl = (baseUrl: string) => baseUrl.replace(/\/+$/, "")
 const truncate = (value: string, length = 500) => (value.length > length ? `${value.slice(0, length)}…` : value)
@@ -160,6 +161,23 @@ function vertexImageEndpoint(baseUrl: string, model: string) {
     return null
   }
   return `${url.origin}/v1/publishers/google/models/${encodeURIComponent(normalizedModel)}:generateContent`
+}
+
+function vertexProjectImageEndpoint(
+  baseUrl: string,
+  model: string,
+  projectId: string,
+  location: string,
+) {
+  const url = parseBaseUrl(baseUrl)
+  if (!url || !/^[a-z][a-z0-9-]{4,62}$/.test(projectId) || !/^[a-z0-9-]{2,63}$/.test(location)) {
+    return null
+  }
+  const normalizedModel = model
+    .replace(/^google\//, "")
+    .replace(/^publishers\/google\/models\//, "")
+  if (!normalizedModel || normalizedModel.includes("/") || normalizedModel.includes(":")) return null
+  return `${url.origin}/v1/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(location)}/publishers/google/models/${encodeURIComponent(normalizedModel)}:generateContent`
 }
 
 const asDataUrl = (value?: string | null) => {
@@ -688,7 +706,7 @@ function bodyForProvider({
       },
     }))
 
-  if (provider === "vertex-express") {
+  if (provider === "vertex-express" || provider === "vertex-project") {
     const imageParts = [sourceImageSrc, ...(referenceImageSrcs ?? [])]
       .filter((src): src is string => Boolean(src))
       .slice(0, 20)
@@ -864,7 +882,7 @@ async function requestImageGeneration({
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(provider === "vertex-express"
+      ...(provider === "vertex-express" || provider === "vertex-project"
         ? { "x-goog-api-key": apiKey }
         : { Authorization: `Bearer ${apiKey}` }),
     },
@@ -930,7 +948,17 @@ export async function POST(request: Request) {
     )
   }
 
-  const endpoint = serverConfig?.protocol === "vertex-express"
+  const endpoint = serverConfig?.protocol === "vertex-project"
+    ? (() => {
+        const targetUrl = vertexProjectImageEndpoint(
+          baseUrl,
+          model,
+          serverConfig.projectId ?? "",
+          serverConfig.location ?? "",
+        )
+        return targetUrl ? { provider: "vertex-project" as const, targetUrl } : null
+      })()
+    : serverConfig?.protocol === "vertex-express"
     ? (() => {
         const targetUrl = vertexImageEndpoint(baseUrl, model)
         return targetUrl ? { provider: "vertex-express" as const, targetUrl } : null
@@ -947,7 +975,7 @@ export async function POST(request: Request) {
   let sourceImageSrc: string | null = null
   let referenceImageSrcs: string[] = []
   try {
-    if (provider === "openrouter" || provider === "vertex-express") {
+    if (provider === "openrouter" || provider === "vertex-express" || provider === "vertex-project") {
       sourceImageSrc = await sourceImageToModelUrl(body.sourceImageSrc)
       referenceImageSrcs = (
         await Promise.all(
@@ -1013,9 +1041,17 @@ export async function POST(request: Request) {
       status: result.upstream.status,
     })
 
+    const isVertex = provider === "vertex-express" || provider === "vertex-project"
+    const fallbackError = isVertex && (result.upstream.status === 401 || result.upstream.status === 403)
+      ? await providerUpstreamErrorMessage(
+          new Response(result.rawText, { status: result.upstream.status }),
+          provider === "vertex-project" ? "Google Vertex 项目 API Key 生图" : "Google Vertex Express 生图",
+        )
+      : `图片生成接口请求失败：${result.diagnostic}`
+
     return Response.json(
       {
-        error: friendlyUpstreamError(result.payload.error?.message, `图片生成接口请求失败：${result.diagnostic}`),
+        error: friendlyUpstreamError(result.payload.error?.message, fallbackError),
         debug,
       },
       { status: result.upstream.status }

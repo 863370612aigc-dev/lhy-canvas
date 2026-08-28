@@ -38,10 +38,11 @@ const context = { params: Promise.resolve({ taskId: "task-run" }) }
 describe("/api/agent/tasks/[taskId]/run", () => {
   it("advances one tick with public model overrides only", async () => {
     await createStoredAgentTask(
-      createAgentTask({ userInstruction: "生成海报" }, { id: "task-run" })
+      createAgentTask({ projectId: "project-a", userInstruction: "生成海报" }, { id: "task-run" })
     )
     const response = await POST(
       request({
+        projectId: "project-a",
         conversationHistory: [
           { role: "user", content: "previous-private-message" },
         ],
@@ -70,5 +71,14 @@ describe("/api/agent/tasks/[taskId]/run", () => {
     )
 
     expect(response.status).toBe(400)
+  })
+
+  it("does not run a task through another project scope", async () => {
+    const response = await POST(
+      request({ projectId: "project-b" }),
+      context
+    )
+
+    expect(response.status).toBe(404)
   })
 })

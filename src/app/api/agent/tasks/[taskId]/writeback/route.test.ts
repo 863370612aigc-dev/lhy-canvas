@@ -40,6 +40,7 @@ async function createWritingTask() {
       revision: 3,
       source: "asui-canvas-agent",
       status: "writing-canvas",
+      projectId: "project-a",
       userInstruction: "生成一张图片",
       resultNodeIds: [],
       createdAt: "2026-07-25T09:00:00.000Z",
@@ -63,6 +64,7 @@ describe("POST /api/agent/tasks/:taskId/writeback", () => {
 
     const response = await POST(
       request({
+        projectId: "project-a",
         batchId: "canvas-write-task-writeback-r3",
         taskId: "task-writeback",
         status: "applied",

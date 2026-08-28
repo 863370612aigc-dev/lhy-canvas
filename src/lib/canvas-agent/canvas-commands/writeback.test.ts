@@ -6,6 +6,7 @@ import { writeAgentTaskToCanvas } from "./writeback"
 
 const task = {
   id: "task-writeback",
+  projectId: "project-a",
   revision: 2,
   source: "asui-canvas-agent",
   status: "writing-canvas",
@@ -67,7 +68,10 @@ describe("writeAgentTaskToCanvas", () => {
     expect(publish).toHaveBeenCalledOnce()
     expect(fetcher).toHaveBeenCalledWith(
       "/api/agent/tasks/task-writeback/writeback",
-      expect.objectContaining({ method: "POST" })
+      expect.objectContaining({
+        method: "POST",
+        body: expect.stringContaining('"projectId":"project-a"'),
+      })
     )
     expect(result.status).toBe("completed")
   })

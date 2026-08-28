@@ -18,22 +18,68 @@ describe("POST /api/models", () => {
     expect(url).toBe("https://provider.example/v1/models")
     expect(init.headers.Authorization).toBe("Bearer server-secret")
   })
-  it("does not call Vertex discovery endpoint and does not accept a browser key", async () => {
+  it("verifies Vertex Express with countTokens and returns the curated image catalog", async () => {
     setProviderConfig("image", { protocol: "vertex-express", baseUrl: "https://us-central1-aiplatform.googleapis.com", model: "gemini-2.5-flash-image", secret: "server-secret" })
-    globalThis.fetch = vi.fn()
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(Response.json({ totalTokens: 1 }))
     const response = await POST(request({ slot: "image", protocol: "vertex-express" }))
     expect(response.status).toBe(200)
     const payload = await response.json()
     expect(payload).toMatchObject({
-      discovery: "manual",
+      discovery: "verified",
       models: expect.arrayContaining([
+        "gemini-2.5-flash-image",
         "gemini-3.1-flash-image",
-        "gemini-3.1-flash-lite-image",
-        "gemini-3-pro-image",
       ]),
     })
-    expect(payload.models.some((model: string) => model.startsWith("imagen-"))).toBe(false)
-    expect(globalThis.fetch).not.toHaveBeenCalled()
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][0]).toBe("https://us-central1-aiplatform.googleapis.com/v1beta1/publishers/google/models/gemini-2.5-flash:countTokens")
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": "server-secret" },
+    })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      contents: [{ role: "user", parts: [{ text: "连接测试" }] }],
+    })
+  })
+
+  it("verifies a project-scoped Vertex connection through its project and location path", async () => {
+    setProviderConfig("image", {
+      protocol: "vertex-project",
+      baseUrl: "https://aiplatform.googleapis.com",
+      projectId: "neat-gasket-504407-s6",
+      location: "global",
+      model: "gemini-2.5-flash-image",
+      secret: "server-secret",
+    })
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ totalTokens: 1 }))
+    globalThis.fetch = fetchMock
+
+    const response = await POST(request({ slot: "image", protocol: "vertex-project" }))
+
+    expect(response.status).toBe(200)
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://aiplatform.googleapis.com/v1/projects/neat-gasket-504407-s6/locations/global/publishers/google/models/gemini-2.5-flash:countTokens",
+    )
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ "x-goog-api-key": "server-secret" })
+  })
+
+  it("reports Vertex verification rejection instead of presenting suggestions as a successful pull", async () => {
+    setProviderConfig("image", { protocol: "vertex-express", baseUrl: "https://aiplatform.googleapis.com", model: "gemini-3.1-flash-image", secret: "server-secret" })
+    globalThis.fetch = vi.fn().mockResolvedValue(Response.json({
+      error: {
+        message: "Agent Platform API has not been used in project 123 before or it is disabled.",
+        details: [{ reason: "SERVICE_DISABLED", metadata: { service: "aiplatform.googleapis.com" } }],
+      },
+    }, { status: 403 }))
+
+    const response = await POST(request({ slot: "image", protocol: "vertex-express" }))
+    const payload = await response.json()
+
+    expect(response.status).toBe(502)
+    expect(payload.error).toContain("密钥所属项目尚未启用 Vertex AI API")
+    expect(payload.models).toBeUndefined()
   })
 
   it("offers the current Vertex Veo 3.1 family including Lite", async () => {
@@ -43,7 +89,7 @@ describe("POST /api/models", () => {
       model: "veo-3.1-generate-001",
       secret: "server-secret",
     })
-    globalThis.fetch = vi.fn()
+    globalThis.fetch = vi.fn().mockResolvedValue(Response.json({ totalTokens: 1 }))
 
     const response = await POST(request({ slot: "video", protocol: "vertex-express" }))
     const payload = await response.json()
@@ -54,7 +100,7 @@ describe("POST /api/models", () => {
       "veo-3.1-fast-generate-001",
       "veo-3.1-lite-generate-001",
     ]))
-    expect(globalThis.fetch).not.toHaveBeenCalled()
+    expect(payload.discovery).toBe("verified")
   })
 
   it("uses a safe manual catalog for Anthropic without guessing a models endpoint", async () => {
@@ -76,6 +122,32 @@ describe("POST /api/models", () => {
     )
 
     expect(response.status).toBe(400)
+  })
+
+  it("pulls future Gemini models from the Google AI Studio compatibility directory", async () => {
+    setProviderConfig("image", {
+      protocol: "openai-compatible",
+      baseUrl: "https://generativelanguage.googleapis.com",
+      model: "gemini-3.1-flash-image",
+      secret: "gemini-secret",
+    })
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+      data: [{ id: "gemini-3.1-flash-image" }, { id: "gemini-4-image-preview" }],
+    }))
+
+    const response = await POST(request({ slot: "image", protocol: "openai-compatible" }))
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({
+      models: expect.arrayContaining(["gemini-3.1-flash-image", "gemini-4-image-preview"]),
+      discovery: "remote",
+    })
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer gemini-secret" }),
+      }),
+    )
   })
 
   it("returns multiple connection-scoped Seedance suggestions for a Volcano video connection", async () => {

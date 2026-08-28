@@ -9,6 +9,23 @@ import {
 } from "./task-schema"
 
 describe("canvas agent schemas", () => {
+  it("accepts a project-scoped task", () => {
+    const parsed = agentTaskSchema.parse({
+      id: "agent-task-project",
+      projectId: "project-a",
+      revision: 0,
+      source: "asui-canvas-agent",
+      status: "queued",
+      userInstruction: "生成图片",
+      resultNodeIds: [],
+      createdAt: "2026-07-25T01:00:00.000Z",
+      updatedAt: "2026-07-25T01:00:00.000Z",
+      history: [],
+    })
+
+    expect(parsed.projectId).toBe("project-a")
+  })
+
   it("serializes and parses a queued task without losing its execution history", () => {
     const task: AgentTask = {
       id: "agent-task-123",

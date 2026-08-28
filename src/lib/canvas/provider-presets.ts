@@ -9,10 +9,14 @@ export type ProviderPreset = Readonly<{
   protocol: ProviderProtocol
   baseUrl: string
   model: string
+  projectId?: string
+  location?: string
 }>
 
 const common = {
-  "google-vertex": { label: "Google Vertex Express", description: "Gemini / Imagen / Veo", protocol: "vertex-express", baseUrl: "https://aiplatform.googleapis.com" },
+  "google-vertex-project": { label: "Google Vertex（项目 API Key）", description: "项目 ID + Location · x-goog-api-key", protocol: "vertex-project", baseUrl: "https://aiplatform.googleapis.com", projectId: "", location: "global" },
+  "google-vertex-express": { label: "Google Vertex Express", description: "仅限 Vertex Express Key", protocol: "vertex-express", baseUrl: "https://aiplatform.googleapis.com" },
+  "google-ai-studio": { label: "Google AI Studio / Gemini API", description: "Gemini API Key · OpenAI 兼容接口", protocol: "openai-compatible", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
   openrouter: { label: "OpenAI / OpenRouter", description: "OpenAI 兼容协议", protocol: "openai-compatible", baseUrl: "https://openrouter.ai/api/v1" },
   deepseek: { label: "DeepSeek", description: "OpenAI 兼容协议", protocol: "openai-compatible", baseUrl: "https://api.deepseek.com/v1" },
   anthropic: { label: "Anthropic Claude", description: "Messages API", protocol: "anthropic", baseUrl: "https://api.anthropic.com" },
@@ -25,7 +29,9 @@ const common = {
 
 const models: Record<ProviderPresetSlot, Record<keyof typeof common, string>> = {
   text: {
-    "google-vertex": "gemini-3.5-flash",
+    "google-vertex-project": "gemini-2.5-flash",
+    "google-vertex-express": "gemini-3.5-flash",
+    "google-ai-studio": "gemini-3.7-flash",
     openrouter: "gpt-4.1-mini",
     deepseek: "deepseek-chat",
     anthropic: "claude-sonnet-4-6",
@@ -36,7 +42,9 @@ const models: Record<ProviderPresetSlot, Record<keyof typeof common, string>> = 
     custom: "",
   },
   image: {
-    "google-vertex": "gemini-3.1-flash-image",
+    "google-vertex-project": "gemini-2.5-flash-image",
+    "google-vertex-express": "gemini-3.1-flash-image",
+    "google-ai-studio": "gemini-2.5-flash-image",
     openrouter: "gpt-image-1",
     deepseek: "",
     anthropic: "",
@@ -47,7 +55,9 @@ const models: Record<ProviderPresetSlot, Record<keyof typeof common, string>> = 
     custom: "",
   },
   video: {
-    "google-vertex": "veo-3.1-generate-001",
+    "google-vertex-project": "veo-3.1-generate-001",
+    "google-vertex-express": "veo-3.1-generate-001",
+    "google-ai-studio": "veo-3.1-generate-preview",
     openrouter: "",
     deepseek: "",
     anthropic: "",
@@ -60,9 +70,9 @@ const models: Record<ProviderPresetSlot, Record<keyof typeof common, string>> = 
 }
 
 const allowedIds: Record<ProviderPresetSlot, readonly (keyof typeof common)[]> = {
-  text: ["google-vertex", "openrouter", "deepseek", "anthropic", "volcengine", "custom"],
-  image: ["google-vertex", "openrouter", "volcengine", "custom"],
-  video: ["google-vertex", "volcengine", "minimax", "dashscope-wan", "kling", "custom"],
+  text: ["google-vertex-project", "google-vertex-express", "google-ai-studio", "openrouter", "deepseek", "anthropic", "volcengine", "custom"],
+  image: ["google-vertex-project", "google-vertex-express", "google-ai-studio", "openrouter", "volcengine", "custom"],
+  video: ["google-vertex-express", "google-ai-studio", "volcengine", "minimax", "dashscope-wan", "kling", "custom"],
 }
 
 export function getProviderPresetsForSlot(slot: ProviderPresetSlot): readonly ProviderPreset[] {

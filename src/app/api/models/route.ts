@@ -2,8 +2,15 @@ import { NextResponse } from "next/server"
 import { z } from "zod"
 
 import { VIDEO_MODEL_CATALOG } from "@/lib/canvas/model-catalog"
-import { PROVIDER_PROTOCOLS, PROVIDER_SLOTS, resolveProviderConfig, type ProviderSlot } from "@/lib/server/provider-config"
+import {
+  PROVIDER_PROTOCOLS,
+  PROVIDER_SLOTS,
+  resolveProviderConfig,
+  type ProviderConfig,
+  type ProviderSlot,
+} from "@/lib/server/provider-config"
 import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
+import { providerUpstreamErrorMessage } from "@/lib/server/provider-upstream-error"
 
 const REQUEST_TIMEOUT_MS = 15_000
 const openAiSuggestions: Record<ProviderSlot, readonly string[]> = {
@@ -24,7 +31,7 @@ const anthropicSuggestions: Record<ProviderSlot, readonly string[]> = {
 const requestSchema = z.object({ slot: z.enum(PROVIDER_SLOTS), protocol: z.enum(PROVIDER_PROTOCOLS) }).strict()
 
 function videoSuggestionsForConnection(protocol: string, baseUrl: string): readonly string[] {
-  if (protocol === "vertex-express") {
+  if (protocol === "vertex-express" || protocol === "vertex-project") {
     return VIDEO_MODEL_CATALOG.find((entry) => entry.providerId === "google-vertex")?.models ?? []
   }
 
@@ -55,6 +62,41 @@ function modelIdsFromPayload(payload: unknown): string[] {
     return id && id.length <= 512 ? [id] : []
   }))].sort((a, b) => a.localeCompare(b))
 }
+
+async function verifyVertexConnection(
+  config: ProviderConfig,
+  slot: ProviderSlot,
+  configuredModel: string,
+): Promise<{ readonly ok: true } | { readonly error: string }> {
+  if (config.protocol !== "vertex-project" && config.protocol !== "vertex-express") {
+    return { error: "Google Vertex 连接验证失败：连接类型不匹配" }
+  }
+  if (!config.secret) return { error: "Google Vertex 连接验证失败：当前连接没有保存 API Key" }
+  const probeModel = slot === "text" && /^gemini-(?!.*(?:image|embedding|live|audio|tts))/i.test(configuredModel)
+    ? configuredModel
+    : "gemini-2.5-flash"
+
+  try {
+    const path = config.protocol === "vertex-project"
+      ? `/v1/projects/${encodeURIComponent(config.projectId ?? "")}/locations/${encodeURIComponent(config.location ?? "")}/publishers/google/models/${encodeURIComponent(probeModel)}:countTokens`
+      : `/v1beta1/publishers/google/models/${encodeURIComponent(probeModel)}:countTokens`
+    const target = new URL(path, config.baseUrl)
+    const upstream = await fetch(target.toString(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": config.secret },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "连接测试" }] }] }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    if (!upstream.ok) {
+      return { error: await providerUpstreamErrorMessage(upstream, "Google Vertex 连接验证") }
+    }
+    return { ok: true }
+  } catch {
+    return { error: "无法连接 Google Vertex，请检查网络后重试" }
+  }
+}
+
 export async function POST(request: Request): Promise<Response> {
   const rejected = validateJsonSameOriginWrite(request)
   if (rejected) return rejected
@@ -70,13 +112,27 @@ export async function POST(request: Request): Promise<Response> {
     : []
   const suggestions = connectionSuggestions.length > 0
     ? connectionSuggestions
-    : (protocol === "vertex-express"
+    : (protocol === "vertex-express" || protocol === "vertex-project"
       ? vertexExpressSuggestions[slot]
       : protocol === "anthropic"
         ? anthropicSuggestions[slot]
         : openAiSuggestions[slot])
   const models = new Set<string>(suggestions)
   if (config?.model) models.add(config.model)
+  let vertexDiscovery: "verified" | "fallback" | null = null
+  if (
+    config &&
+    (config.protocol === "vertex-express" || config.protocol === "vertex-project") &&
+    config.protocol === protocol
+  ) {
+    const verified = await verifyVertexConnection(config, slot, config.model)
+    if ("error" in verified) {
+      return NextResponse.json({ error: verified.error }, { status: 502 })
+    }
+    vertexDiscovery = "verified"
+  } else if (protocol === "vertex-express" || protocol === "vertex-project") {
+    vertexDiscovery = "fallback"
+  }
   if (config && config.protocol === protocol && protocol === "openai-compatible" && !manualVideoDiscovery) {
     const targetUrl = `${config.baseUrl.replace(/\/$/, "")}/models`
     let upstream: Response
@@ -87,7 +143,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   return NextResponse.json({
     models: [...models].sort((a, b) => a.localeCompare(b)),
-    discovery: protocol === "openai-compatible" && !manualVideoDiscovery ? "remote" : "manual",
+    discovery: vertexDiscovery ?? (protocol === "openai-compatible" && !manualVideoDiscovery ? "remote" : "manual"),
     ...(slot === "video" ? { directory: VIDEO_MODEL_CATALOG } : {}),
   })
 }

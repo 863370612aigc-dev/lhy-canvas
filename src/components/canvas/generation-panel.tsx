@@ -3,18 +3,23 @@ import { createPortal } from "react-dom"
 import { BorderBeam } from "border-beam"
 import {
   ArrowUp,
-  ChevronDown,
   LoaderCircle,
   Maximize2,
-  Plus,
   Sparkles,
-  Video,
   X,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { DarkSelect, type DarkSelectOption } from "@/components/ui/dark-select"
 import { Textarea } from "@/components/ui/textarea"
+import { ComposerSourceChips } from "./composer-source-chips"
+import { ComposerToolChips } from "./composer-tool-chips"
 import { API_CONFIG_CHANGED_EVENT, readApiConfigFromSession } from "@/lib/canvas/api-config"
+import {
+  buildComposerSources,
+  type ComposerTextSource,
+} from "@/lib/canvas/composer-sources"
+import { buildComposerTools, type ComposerToolId } from "@/lib/canvas/composer-tools"
 import type { CanvasDataState } from "@/lib/canvas/data-graph"
 import {
   UPSTREAM_MISSING_MESSAGE,
@@ -25,6 +30,7 @@ import {
   normalizeImageGenerationSettings,
   type ImageGenerationSettings,
 } from "@/lib/canvas/image-generation-settings"
+import { resolveModelCapabilities } from "@/lib/canvas/model-capabilities"
 import type { CanvasSelection, GenerationStatus, ReferenceImage } from "@/lib/canvas/types"
 import { ImageGenerationSettings as ImageGenerationSettingsControl } from "./image-generation-settings"
 
@@ -40,6 +46,32 @@ const truncateModelLabel = (label: string) => {
   return `${characters.slice(0, MAX_MODEL_LABEL_LENGTH - 1).join("")}…`
 }
 
+function modelCapabilityDescription(modelId: string, isVideoMode: boolean) {
+  const info = resolveModelCapabilities(modelId)
+  const capabilities = [...info.capabilities]
+  // The OpenAI image family is a confirmed image-model family in the local
+  // model directory, while the capability catalog intentionally stays narrow.
+  if (!capabilities.length && /(?:^|\/)gpt(?:-[\d.]+)?-image(?:-|$)/i.test(modelId)) {
+    capabilities.push("text-to-image", "image-editing")
+  }
+  const labels = isVideoMode
+    ? ([
+        ["text-to-video", "视频生成"],
+        ["image-to-video", "图片转视频"],
+        ["subject-reference", "主体参考"],
+        ["style-reference", "风格参考"],
+      ] as const)
+    : ([
+        ["text-to-image", "图片生成"],
+        ["image-editing", "图片编辑"],
+      ] as const)
+  const description = labels
+    .filter(([capability]) => capabilities.includes(capability))
+    .map(([, label]) => label)
+    .join(" · ")
+  return description || (isVideoMode ? "视频模型" : "图片模型")
+}
+
 type GenerationPanelProps = {
   selection: CanvasSelection | null
   x?: number
@@ -51,6 +83,10 @@ type GenerationPanelProps = {
   statusDetail: string
   referenceImages: ReferenceImage[]
   lockedReferenceImages?: ReferenceImage[]
+  /** Upstream text/script nodes wired into this node; shown as numbered chips. */
+  linkedTextSources?: readonly ComposerTextSource[]
+  /** True when this node already holds a generated result to mark on. */
+  hasResult?: boolean
   hasResolvedPrompt?: boolean
   dataState?: CanvasDataState
   /** Upstream nodes connected but not generated yet. Warns; never blocks. */
@@ -68,6 +104,8 @@ type GenerationPanelProps = {
   onVideoResolutionChange?: (value: VideoResolution) => void
   onModelChange?: (value: string) => void
   onImageGenerationSettingsChange?: (value: ImageGenerationSettings) => void
+  /** Opens the marking flow; omitted when the host cannot start one. */
+  onAnnotate?: () => void
   onFill: () => void
 }
 
@@ -100,6 +138,8 @@ export function GenerationPanel({
   statusDetail,
   referenceImages,
   lockedReferenceImages = [],
+  linkedTextSources = [],
+  hasResult = false,
   hasResolvedPrompt = false,
   dataState = "fresh",
   pendingReferenceCount = 0,
@@ -115,6 +155,7 @@ export function GenerationPanel({
   onVideoResolutionChange,
   onModelChange,
   onImageGenerationSettingsChange,
+  onAnnotate,
   onFill,
 }: GenerationPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -136,8 +177,22 @@ export function GenerationPanel({
   const showVideoStatus = isVideoMode && Boolean(statusDetail) && status !== "error"
   const activeModel = modelId?.trim() || modelLabel
   const modelChoices = [...new Set([activeModel, ...availableModels.map((model) => model.trim())])].filter(Boolean)
+  const modelOptions: readonly DarkSelectOption[] = modelChoices.map((model) => ({
+    value: model,
+    label: model,
+    description: modelCapabilityDescription(model, isVideoMode),
+  }))
   const footerLabel = showVideoStatus ? statusDetail : truncateModelLabel(activeModel)
-  const visibleReferenceImages = [...lockedReferenceImages, ...referenceImages]
+  const composerSources = buildComposerSources({
+    linkedText: linkedTextSources,
+    linkedMedia: lockedReferenceImages,
+    uploads: referenceImages,
+  })
+  const composerTools = buildComposerTools({
+    slot: isVideoMode ? "video" : "image",
+    modelId: activeModel,
+    hasResult,
+  })
   const serviceText = cutoutService?.running ? "抠图已启用" : "抠图未启动"
   const canSubmit =
     Boolean(selectedHolder || isVideoMode) &&
@@ -255,6 +310,14 @@ export function GenerationPanel({
     onReferenceImagesChange(referenceImages.filter((image) => image.id !== id))
   }
 
+  const runComposerTool = (id: ComposerToolId) => {
+    if (id === "annotate") {
+      onAnnotate?.()
+      return
+    }
+    if (id === "reference") fileInputRef.current?.click()
+  }
+
   const renderComposer = () => (
     <BorderBeam
       size="md"
@@ -275,6 +338,8 @@ export function GenerationPanel({
             event.target.value = ""
           }}
         />
+        <ComposerToolChips tools={composerTools} onSelect={runComposerTool} />
+        <ComposerSourceChips sources={composerSources} onRemove={removeReferenceImage} />
         <div className="generation-panel-prompt-wrap">
           <Button
             type="button"
@@ -341,39 +406,6 @@ export function GenerationPanel({
           )}
         </div>
 
-        {visibleReferenceImages.length > 0 && (
-          <div className="generation-panel-reference-strip" aria-label="参考图">
-            {visibleReferenceImages.map((image, index) => (
-              <div className="generation-panel-reference-thumb" key={image.id} title={image.name}>
-                {image.mediaType === "video" ? (
-                  <>
-                    <video src={image.src} muted playsInline preload="metadata" />
-                    <span className="generation-panel-reference-type">
-                      <Video className="size-3" />
-                    </span>
-                  </>
-                ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={image.src} alt={`参考图 ${index + 1}`} />
-                )}
-                <span className="generation-panel-reference-badge">{index + 1}</span>
-                {!lockedReferenceImages.some((locked) => locked.id === image.id) && (
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost"
-                    className="generation-panel-reference-remove"
-                    aria-label={`移除参考图 ${index + 1}`}
-                    onClick={() => removeReferenceImage(image.id)}
-                  >
-                    <X className="size-3" />
-                  </Button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
         {isVideoMode && (
           <div className="generation-panel-video-options" aria-label="视频生成参数">
             <label className="generation-panel-video-duration">
@@ -409,17 +441,6 @@ export function GenerationPanel({
         )}
 
         <div className="generation-panel-footer">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="generation-panel-add-button"
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="添加参考素材"
-            title="添加参考素材"
-          >
-            <Plus className="size-4" />
-          </Button>
           <div
             className="generation-panel-bottom-item generation-panel-model-item font-medium"
             title={showVideoStatus ? statusDetail : activeModel}
@@ -429,17 +450,15 @@ export function GenerationPanel({
               <span>{footerLabel}</span>
             ) : (
               <>
-                <select
-                  aria-label="节点模型"
+                <DarkSelect
+                  ariaLabel="节点模型"
                   value={activeModel}
+                  options={modelOptions}
+                  showTriggerDescription={false}
+                  placement="up"
                   disabled={isBusy || !onModelChange}
-                  onChange={(event) => onModelChange?.(event.target.value)}
-                >
-                  {modelChoices.map((model) => (
-                    <option key={model} value={model}>{model}</option>
-                  ))}
-                </select>
-                <ChevronDown className="generation-panel-model-chevron size-3" aria-hidden="true" />
+                  onChange={(nextModel) => onModelChange?.(nextModel)}
+                />
               </>
             )}
           </div>

@@ -5,10 +5,9 @@ import { join } from "node:path"
 
 import {
   assertSafeUserDataPath,
-  ensureUserDataArea,
   fsyncDirectory,
-  inspectUserDataArea,
 } from "../canvas/user-data-root"
+import { ensureCanvasBackupArea, inspectCanvasBackupArea } from "./project-scope"
 import { createFreshStagingRoot } from "./paths"
 import { isPlainObject, stableStringify } from "./schema"
 import { isMissing } from "./store"
@@ -40,7 +39,7 @@ export async function createRestoreStaging(
   },
   options: RestoreServiceOptions
 ): Promise<RestoreStagingRecord> {
-  const parent = await ensureUserDataArea("staging", options)
+  const parent = await ensureCanvasBackupArea("staging", options)
   const directory = await createFreshStagingRoot(parent, input.stagingId)
   const record = parseRestoreStagingRecord({
     format: RESTORE_STAGING_FORMAT,
@@ -75,7 +74,7 @@ export async function readRestoreStaging(
 ) {
   if (!HEX_SHA256.test(stagingId)) throw invalidToken()
   try {
-    const root = await inspectUserDataArea("staging", options)
+    const root = await inspectCanvasBackupArea("staging", options)
     const directory = join(root, stagingId)
     const recordPath = join(directory, RECORD_FILE)
     const archivePath = join(directory, ARCHIVE_FILE)
@@ -99,7 +98,7 @@ export async function updateRestoreStaging(
   record: RestoreStagingRecord,
   options: RestoreServiceOptions
 ) {
-  const root = await inspectUserDataArea("staging", options)
+  const root = await inspectCanvasBackupArea("staging", options)
   const path = join(root, record.stagingId, RECORD_FILE)
   await assertSafeUserDataPath(path, options)
   const directory = join(root, record.stagingId)
@@ -120,7 +119,7 @@ export async function removeRestoreStaging(
   options: RestoreServiceOptions
 ) {
   if (!HEX_SHA256.test(stagingId)) return
-  const root = await inspectUserDataArea("staging", options)
+  const root = await inspectCanvasBackupArea("staging", options)
   const path = join(root, stagingId)
   await assertSafeUserDataPath(path, options)
   await rm(path, { recursive: true, force: true })
@@ -129,7 +128,7 @@ export async function removeRestoreStaging(
 export async function listRestoreStaging(options: RestoreServiceOptions) {
   let root: string
   try {
-    root = await inspectUserDataArea("staging", options)
+    root = await inspectCanvasBackupArea("staging", options)
   } catch (error) {
     if (isMissing(error)) return []
     throw error

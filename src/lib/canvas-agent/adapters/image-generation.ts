@@ -2,7 +2,7 @@ import type { Bounds, ImageVersion } from "@/lib/canvas/types"
 
 export type ImageGenerationCredentials = {
   configured?: boolean
-  protocol?: "openai-compatible" | "vertex-express"
+  protocol?: "openai-compatible" | "vertex-project" | "vertex-express"
   baseUrl?: string
   apiKey?: string
   model?: string

@@ -5,19 +5,42 @@ import {
   useRef,
   useState,
 } from "react"
-import { Cpu, FileImage, FileText, Maximize2, Play } from "lucide-react"
+import { FileImage, FileText, Maximize2, Play } from "lucide-react"
 
 import { CanvasNodeHeader, CanvasNodeShell } from "./canvas-node-shell"
 import { CanvasNodeResizeHandle, type CanvasNodeResizeDelta } from "./canvas-node-resize-handle"
 import { TextNodeExpandedEditor } from "./text-node-expanded-editor"
 
+/**
+ * The empty-state mark: ragged lines of body text rather than a document icon.
+ * An empty text node is waiting for prose, and stacked lines say that without
+ * suggesting a file the user is supposed to open.
+ */
+function TextLinesMark() {
+  return (
+    <svg width="56" height="40" viewBox="0 0 56 40" fill="none" aria-hidden="true">
+      {[
+        { y: 2, width: 56 },
+        { y: 12, width: 56 },
+        { y: 22, width: 44 },
+        { y: 32, width: 30 },
+      ].map((line) => (
+        <rect key={line.y} x="0" y={line.y} width={line.width} height="6" rx="3" fill="currentColor" />
+      ))}
+    </svg>
+  )
+}
+
+/**
+ * The card body only. The model and the instruction that generates content live
+ * in the composer that floats under a selected node, so the card carries one
+ * copy of neither — two model pickers for one node is a question about which
+ * one wins, and there is no good answer to it.
+ */
 type TextNodeCardProps = {
   mode: "starter" | "writing"
   content: string
-  modelId: string
-  modelChoices: readonly string[]
   onContentChange: (value: string) => void
-  onModelChange: (value: string) => void
   onStartWriting: () => void
   onCreateTextToVideo: () => void
   onCreateImageToPrompt: () => void
@@ -27,10 +50,7 @@ type TextNodeCardProps = {
 export function TextNodeCard({
   mode,
   content,
-  modelId,
-  modelChoices,
   onContentChange,
-  onModelChange,
   onStartWriting,
   onCreateTextToVideo,
   onCreateImageToPrompt,
@@ -98,7 +118,7 @@ export function TextNodeCard({
             {!writingVisible ? (
               <div className="text-node-card__starter">
                 <span className="text-node-card__starter-mark" aria-hidden="true">
-                  <FileText size={42} />
+                  <TextLinesMark />
                 </span>
                 <p>尝试：</p>
                 <button data-canvas-node-interactive type="button" onClick={onStartWriting}>
@@ -134,24 +154,6 @@ export function TextNodeCard({
             )}
             {onResize ? <CanvasNodeResizeHandle ariaLabel="调整文本节点大小" onResize={onResize} /> : null}
           </>}
-        footer={!writingVisible ? (
-          <div className="text-node-card__footer">
-            <label>
-              <Cpu size={13} aria-hidden="true" />
-              <span>模型</span>
-              <select
-                data-canvas-node-interactive
-                aria-label="文本模型"
-                value={modelId}
-                onChange={(event) => onModelChange(event.currentTarget.value)}
-              >
-                {modelChoices.map((choice) => (
-                  <option value={choice} key={choice}>{choice}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-        ) : null}
       /> {expandedEditor}
     </>
   )

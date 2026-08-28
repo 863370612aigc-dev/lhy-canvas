@@ -15,10 +15,7 @@ describe("TextNodeCard", () => {
       <TextNodeCard
         mode="starter"
         content=""
-        modelId="gpt-4.1-mini"
-        modelChoices={["gpt-4.1-mini"]}
         onContentChange={vi.fn()}
-        onModelChange={vi.fn()}
         onStartWriting={vi.fn()}
         onCreateTextToVideo={vi.fn()}
         onCreateImageToPrompt={vi.fn()}
@@ -29,7 +26,8 @@ describe("TextNodeCard", () => {
     expect(shell?.className).toContain("canvas-node-shell text-node-card")
     expect(screen.getByRole("banner").className).toContain("canvas-node-header")
     expect(document.querySelector(".canvas-node-shell__body .text-node-card__starter")).toBeTruthy()
-    expect(document.querySelector(".canvas-node-shell__footer .text-node-card__footer")).toBeTruthy()
+    // No footer: the model and the generate instruction belong to the composer.
+    expect(document.querySelector(".canvas-node-shell__footer")).toBeNull()
   })
 
   it("uses the shared text shell contract in writing mode", () => {
@@ -37,10 +35,7 @@ describe("TextNodeCard", () => {
       <TextNodeCard
         mode="writing"
         content="正文"
-        modelId="gpt-4.1-mini"
-        modelChoices={["gpt-4.1-mini"]}
         onContentChange={vi.fn()}
-        onModelChange={vi.fn()}
         onStartWriting={vi.fn()}
         onCreateTextToVideo={vi.fn()}
         onCreateImageToPrompt={vi.fn()}
@@ -62,10 +57,7 @@ describe("TextNodeCard", () => {
       <TextNodeCard
         mode="starter"
         content=""
-        modelId="gpt-4.1-mini"
-        modelChoices={["gpt-4.1-mini"]}
         onContentChange={vi.fn()}
-        onModelChange={vi.fn()}
         onStartWriting={onStartWriting}
         onCreateTextToVideo={onCreateTextToVideo}
         onCreateImageToPrompt={onCreateImageToPrompt}
@@ -91,10 +83,7 @@ describe("TextNodeCard", () => {
         <TextNodeCard
           mode={mode}
           content=""
-          modelId="gpt-4.1-mini"
-          modelChoices={["gpt-4.1-mini"]}
           onContentChange={vi.fn()}
-          onModelChange={vi.fn()}
           onStartWriting={() => { onStartWriting(); setMode("writing") }}
           onCreateTextToVideo={vi.fn()}
           onCreateImageToPrompt={vi.fn()}
@@ -112,7 +101,6 @@ describe("TextNodeCard", () => {
   it("returns to the starter UI when the controlled mode is undone", () => {
     const callbacks = {
       onContentChange: vi.fn(),
-      onModelChange: vi.fn(),
       onStartWriting: vi.fn(),
       onCreateTextToVideo: vi.fn(),
       onCreateImageToPrompt: vi.fn(),
@@ -121,8 +109,6 @@ describe("TextNodeCard", () => {
       <TextNodeCard
         mode={mode}
         content=""
-        modelId="gpt-4.1-mini"
-        modelChoices={["gpt-4.1-mini"]}
         {...callbacks}
       />
     )
@@ -138,16 +124,12 @@ describe("TextNodeCard", () => {
   it("edits in place and keeps the controlled value when expanding", async () => {
     const user = userEvent.setup()
     const onContentChange = vi.fn()
-    const onModelChange = vi.fn()
     function Harness() {
       const [value, setValue] = useState("夜色落在城市上空。")
       return <TextNodeCard
           mode="writing"
           content={value}
-          modelId="gpt-4.1-mini"
-          modelChoices={["gpt-4.1-mini", "deepseek-chat"]}
           onContentChange={(next) => { onContentChange(next); setValue(next) }}
-          onModelChange={onModelChange}
           onStartWriting={vi.fn()}
           onCreateTextToVideo={vi.fn()}
           onCreateImageToPrompt={vi.fn()}
@@ -158,6 +140,7 @@ describe("TextNodeCard", () => {
     expect(screen.getByRole("region", { name: "AI 文本节点" })).toBeTruthy()
     expect(screen.getByRole("textbox", { name: "文本内容" })).toBeTruthy()
     expect(screen.queryByLabelText("放大文本内容")).toBeNull()
+    // The model lives in the composer under the node, never on the card.
     expect(screen.queryByLabelText("文本模型")).toBeNull()
     await user.click(screen.getByRole("button", { name: "放大文本输入框" }))
     fireEvent.change(screen.getByLabelText("放大文本内容"), { target: { value: "新的结果" } })
@@ -169,8 +152,8 @@ describe("TextNodeCard", () => {
 
   it("traps Tab focus from the last control back to the first and reverse", async () => {
     const user = userEvent.setup()
-    render(<TextNodeCard mode="writing" content="正文" modelId="model" modelChoices={["model"]}
-      onContentChange={vi.fn()} onModelChange={vi.fn()} onStartWriting={vi.fn()}
+    render(<TextNodeCard mode="writing" content="正文"
+      onContentChange={vi.fn()} onStartWriting={vi.fn()}
       onCreateTextToVideo={vi.fn()} onCreateImageToPrompt={vi.fn()} />)
 
     await user.click(screen.getByRole("button", { name: "放大文本输入框" }))
@@ -187,8 +170,8 @@ describe("TextNodeCard", () => {
 
   it("closes the full editor and returns to the compact preview", async () => {
     const user = userEvent.setup()
-    render(<TextNodeCard mode="writing" content="正文" modelId="model" modelChoices={["model"]}
-      onContentChange={vi.fn()} onModelChange={vi.fn()} onStartWriting={vi.fn()}
+    render(<TextNodeCard mode="writing" content="正文"
+      onContentChange={vi.fn()} onStartWriting={vi.fn()}
       onCreateTextToVideo={vi.fn()} onCreateImageToPrompt={vi.fn()} />)
     await user.click(screen.getByRole("button", { name: "放大文本输入框" }))
     await user.click(screen.getByRole("button", { name: "关闭放大文本输入框" }))
@@ -198,8 +181,8 @@ describe("TextNodeCard", () => {
 
   it("returns focus to the inline textarea after Escape and repeated close cycles", async () => {
     const user = userEvent.setup()
-    render(<TextNodeCard mode="writing" content="正文" modelId="model" modelChoices={["model"]}
-      onContentChange={vi.fn()} onModelChange={vi.fn()} onStartWriting={vi.fn()}
+    render(<TextNodeCard mode="writing" content="正文"
+      onContentChange={vi.fn()} onStartWriting={vi.fn()}
       onCreateTextToVideo={vi.fn()} onCreateImageToPrompt={vi.fn()} />)
     const inlineTextarea = screen.getByRole("textbox", { name: "文本内容" })
 
@@ -216,8 +199,8 @@ describe("TextNodeCard", () => {
   it("opens a full-canvas editor with a usable formatting toolbar", async () => {
     const user = userEvent.setup()
     const onContentChange = vi.fn()
-    render(<TextNodeCard mode="writing" content="正文" modelId="model" modelChoices={["model"]}
-      onContentChange={onContentChange} onModelChange={vi.fn()} onStartWriting={vi.fn()}
+    render(<TextNodeCard mode="writing" content="正文"
+      onContentChange={onContentChange} onStartWriting={vi.fn()}
       onCreateTextToVideo={vi.fn()} onCreateImageToPrompt={vi.fn()} />)
 
     await user.click(screen.getByRole("button", { name: "放大文本输入框" }))
@@ -234,10 +217,7 @@ describe("TextNodeCard", () => {
         <TextNodeCard
           mode="writing"
           content=""
-          modelId="gpt-4.1-mini"
-          modelChoices={["gpt-4.1-mini"]}
           onContentChange={vi.fn()}
-          onModelChange={vi.fn()}
           onStartWriting={vi.fn()}
           onCreateTextToVideo={vi.fn()}
           onCreateImageToPrompt={vi.fn()}
@@ -258,8 +238,8 @@ describe("TextNodeCard", () => {
 
   it("reports lower-right drag distance for resizing the text node", () => {
     const onResize = vi.fn()
-    render(<TextNodeCard mode="writing" content="正文" modelId="model" modelChoices={["model"]}
-      onContentChange={vi.fn()} onModelChange={vi.fn()} onStartWriting={vi.fn()}
+    render(<TextNodeCard mode="writing" content="正文"
+      onContentChange={vi.fn()} onStartWriting={vi.fn()}
       onCreateTextToVideo={vi.fn()} onCreateImageToPrompt={vi.fn()} onResize={onResize} />)
 
     const resizeHandle = screen.getByRole("button", { name: "调整文本节点大小" })
@@ -276,8 +256,8 @@ describe("TextNodeCard", () => {
 
   it("uses compact and expanded arrow-key resize increments", () => {
     const onResize = vi.fn()
-    render(<TextNodeCard mode="writing" content="正文" modelId="model" modelChoices={["model"]}
-      onContentChange={vi.fn()} onModelChange={vi.fn()} onStartWriting={vi.fn()}
+    render(<TextNodeCard mode="writing" content="正文"
+      onContentChange={vi.fn()} onStartWriting={vi.fn()}
       onCreateTextToVideo={vi.fn()} onCreateImageToPrompt={vi.fn()} onResize={onResize} />)
 
     const resizeHandle = screen.getByRole("button", { name: "调整文本节点大小" })

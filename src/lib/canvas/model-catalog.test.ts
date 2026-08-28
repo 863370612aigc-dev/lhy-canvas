@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import {
   MODEL_CATALOG_SESSION_KEY,
+  clearConnectionModelHealth,
   classifyModelId,
   listCatalogModels,
   mergeDiscoveredModels,
@@ -11,6 +12,7 @@ import {
   readModelCatalogFromSession,
   saveModelCatalogToSession,
   setCatalogEntryClassification,
+  setCatalogEntryHealth,
   VIDEO_MODEL_CATALOG,
 } from "./model-catalog"
 
@@ -146,5 +148,161 @@ describe("model catalog", () => {
     expect(readModelCatalogFromSession()).toEqual(catalog)
     expect(window.sessionStorage.getItem(MODEL_CATALOG_SESSION_KEY)).not.toContain("apiKey")
     expect(parseModelCatalog('[{"id":"","baseUrl":"javascript:alert(1)"}]')).toEqual([])
+  })
+
+  it("keeps same-base-url connections isolated and migrates matching legacy entries", () => {
+    const baseUrl = "https://same-provider.example/v1"
+    const catalog = [
+      {
+        id: "shared-model",
+        connectionId: "connection-a",
+        baseUrl,
+        modalities: ["image"] as const,
+        guessedModalities: ["image"] as const,
+        confidence: "high" as const,
+        confirmed: true,
+      },
+      {
+        id: "shared-model",
+        connectionId: "connection-b",
+        baseUrl,
+        modalities: ["text"] as const,
+        guessedModalities: ["text"] as const,
+        confidence: "high" as const,
+        confirmed: true,
+      },
+      {
+        id: "legacy-model",
+        baseUrl,
+        modalities: ["text"] as const,
+        guessedModalities: ["text"] as const,
+        confidence: "high" as const,
+        confirmed: true,
+      },
+    ]
+
+    const merged = mergeDiscoveredModels({
+      catalog,
+      connectionId: "connection-b",
+      baseUrl: `${baseUrl}/`,
+      modelIds: ["shared-model", "legacy-model", "new-model"],
+    })
+
+    expect(merged).toContainEqual(expect.objectContaining({
+      id: "shared-model",
+      connectionId: "connection-a",
+      modalities: ["image"],
+    }))
+    expect(merged).toContainEqual(expect.objectContaining({
+      id: "shared-model",
+      connectionId: "connection-b",
+      modalities: ["text"],
+    }))
+    expect(merged).toContainEqual(expect.objectContaining({ id: "legacy-model", connectionId: "connection-b" }))
+    expect(merged).toContainEqual(expect.objectContaining({ id: "new-model", connectionId: "connection-b" }))
+  })
+
+  it("lists only confirmed text models belonging to the current connection", () => {
+    const catalog = mergeDiscoveredModels({
+      catalog: [],
+      connectionId: "connection-a",
+      baseUrl: "https://models.example/v1",
+      modelIds: ["gpt-4.1", "image-model"],
+    })
+    const withOtherConnection = mergeDiscoveredModels({
+      catalog,
+      connectionId: "connection-b",
+      baseUrl: "https://models.example/v1",
+      modelIds: ["claude-3.7"],
+    })
+    const confirmed = setCatalogEntryClassification(withOtherConnection, {
+      connectionId: "connection-a",
+      baseUrl: "https://models.example/v1",
+      id: "gpt-4.1",
+      modalities: ["text"],
+      confirmed: true,
+    })
+
+    expect(listCatalogModels(confirmed, {
+      connectionId: "connection-a",
+      baseUrl: "https://models.example/v1",
+      modality: "text",
+    })).toEqual(["gpt-4.1"])
+    expect(listCatalogModels(confirmed, {
+      connectionId: "connection-b",
+      baseUrl: "https://models.example/v1",
+      modality: "text",
+    })).toEqual([])
+  })
+
+  it("stores sanitized inference health and filters text choices to available models", () => {
+    const catalog = mergeDiscoveredModels({
+      catalog: [],
+      connectionId: "connection-a",
+      baseUrl: "https://models.example/v1",
+      modelIds: ["gpt-4.1", "gpt-4.1-mini"],
+    }).map((entry) => ({ ...entry, confirmed: true }))
+    const available = setCatalogEntryHealth(catalog, {
+      connectionId: "connection-a",
+      baseUrl: "https://models.example/v1",
+      id: "gpt-4.1",
+      health: { status: "available", checkedAt: "2026-08-28T08:00:00.000Z" },
+    })
+    const checked = setCatalogEntryHealth(available, {
+      connectionId: "connection-a",
+      baseUrl: "https://models.example/v1",
+      id: "gpt-4.1-mini",
+      health: {
+        status: "unavailable",
+        checkedAt: "2026-08-28T08:01:00.000Z",
+        errorCode: "HTTP_404",
+        message: "模型推理失败（HTTP 404）",
+      },
+    })
+
+    expect(listCatalogModels(checked, {
+      connectionId: "connection-a",
+      baseUrl: "https://models.example/v1",
+      modality: "text",
+      onlyAvailable: true,
+    })).toEqual(["gpt-4.1"])
+    expect(parseModelCatalog(JSON.stringify(checked))).toEqual(checked)
+  })
+
+  it("clears stale health for one connection without changing classifications", () => {
+    const baseUrl = "https://models.example/v1"
+    const entry = {
+      id: "gpt-4.1",
+      connectionId: "connection-a",
+      baseUrl,
+      modalities: ["text"] as const,
+      guessedModalities: ["text"] as const,
+      confidence: "high" as const,
+      confirmed: true,
+      health: { status: "available" as const, checkedAt: "2026-08-28T08:00:00.000Z" },
+    }
+    const other = { ...entry, connectionId: "connection-b" }
+
+    expect(clearConnectionModelHealth([entry, other], {
+      connectionId: "connection-a",
+      baseUrl,
+    })).toEqual([
+      expect.not.objectContaining({ health: expect.anything() }),
+      other,
+    ])
+  })
+
+  it("drops malformed health data loaded from session storage", () => {
+    const parsed = parseModelCatalog(JSON.stringify([{
+      id: "gpt-4.1",
+      baseUrl: "https://models.example/v1",
+      modalities: ["text"],
+      guessedModalities: ["text"],
+      confidence: "high",
+      confirmed: true,
+      health: { status: "available", checkedAt: "not-a-date", message: "should not survive" },
+    }]))
+
+    expect(parsed).toEqual([expect.not.objectContaining({ health: expect.anything() })])
   })
 })

@@ -58,6 +58,22 @@ describe("canvas agent task store", () => {
     expect(tasks.map((task) => task.id)).toEqual(["agent-task-new", "agent-task-old"])
   })
 
+  it("lists only tasks belonging to the requested project", async () => {
+    const root = await createRoot()
+    await createStoredAgentTask(
+      createAgentTask({ projectId: "project-a", userInstruction: "A" }, { id: "agent-task-a", now: "2026-07-25T01:00:00.000Z" }),
+      root
+    )
+    await createStoredAgentTask(
+      createAgentTask({ projectId: "project-b", userInstruction: "B" }, { id: "agent-task-b", now: "2026-07-25T02:00:00.000Z" }),
+      root
+    )
+
+    const tasks = await listStoredAgentTasks(root, "project-a")
+
+    expect(tasks.map((task) => task.id)).toEqual(["agent-task-a"])
+  })
+
   it("prevents stale writers from overwriting a newer revision", async () => {
     const root = await createRoot()
     const queued = queuedTask("agent-task-1", "2026-07-25T01:00:00.000Z")

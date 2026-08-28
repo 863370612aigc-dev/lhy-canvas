@@ -20,6 +20,7 @@ import {
 
 type CancelAgentTaskOptions = {
   root?: string
+  projectId?: string
   now?: () => string
   createId?: () => string
   cancelProviderJob?: (jobId: string) => Promise<void>
@@ -27,6 +28,7 @@ type CancelAgentTaskOptions = {
 
 type RetryAgentTaskOptions = {
   root?: string
+  projectId?: string
   now?: () => string
   createTaskId?: () => string
   createEventId?: () => string
@@ -34,6 +36,7 @@ type RetryAgentTaskOptions = {
 
 type ConfirmAgentTaskOptions = {
   root?: string
+  projectId?: string
   now?: () => string
   createId?: () => string
   width?: number
@@ -42,6 +45,7 @@ type ConfirmAgentTaskOptions = {
 
 type AcknowledgeCanvasWritebackOptions = {
   root?: string
+  projectId?: string
   now?: () => string
   createId?: () => string
 }
@@ -210,7 +214,7 @@ export async function confirmAgentTask(
   taskId: string,
   options: ConfirmAgentTaskOptions = {}
 ) {
-  const stored = await getStoredAgentTask(taskId, options.root)
+  const stored = await getStoredAgentTask(taskId, options.root, options.projectId)
   if (!stored) {
     throw new AgentTaskNotFoundError(taskId)
   }
@@ -289,7 +293,7 @@ export async function acknowledgeAgentCanvasWriteback(
     )
   }
 
-  const stored = await getStoredAgentTask(taskId, options.root)
+  const stored = await getStoredAgentTask(taskId, options.root, options.projectId)
   if (!stored) {
     throw new AgentTaskNotFoundError(taskId)
   }
@@ -349,7 +353,7 @@ export async function cancelAgentTask(
   taskId: string,
   options: CancelAgentTaskOptions = {}
 ) {
-  const stored = await getStoredAgentTask(taskId, options.root)
+  const stored = await getStoredAgentTask(taskId, options.root, options.projectId)
   if (!stored) {
     throw new AgentTaskNotFoundError(taskId)
   }
@@ -415,7 +419,7 @@ export async function retryAgentTask(
   taskId: string,
   options: RetryAgentTaskOptions = {}
 ) {
-  const stored = await getStoredAgentTask(taskId, options.root)
+  const stored = await getStoredAgentTask(taskId, options.root, options.projectId)
   if (!stored) {
     throw new AgentTaskNotFoundError(taskId)
   }
@@ -426,6 +430,7 @@ export async function retryAgentTask(
   const now = options.now?.() ?? nowIso()
   const retried = createAgentTask(
     {
+      projectId: stored.task.projectId,
       userInstruction: stored.task.userInstruction,
       executionMode: stored.task.executionMode,
       requestedOutputCount: stored.task.requestedOutputCount,

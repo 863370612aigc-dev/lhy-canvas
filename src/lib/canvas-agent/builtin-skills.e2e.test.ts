@@ -255,14 +255,15 @@ async function applyResultBatch(task: AgentTask, root: string) {
         }
       },
       fetcher: async (_input, init) => {
-        const acknowledgement = JSON.parse(
+        const { projectId, ...acknowledgement } = JSON.parse(
           String(init?.body ?? "{}")
-        ) as AgentCanvasCommandAcknowledgement
+        ) as AgentCanvasCommandAcknowledgement & { projectId: string }
         const updated = await acknowledgeAgentCanvasWriteback(
           task.id,
           acknowledgement,
           {
             root,
+            projectId,
             now: () => now,
             createId: () => `event-writeback-${task.id}`,
           }

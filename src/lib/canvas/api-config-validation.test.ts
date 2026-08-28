@@ -108,6 +108,27 @@ describe("api config validation", () => {
     expect(result.canSave).toBe(true)
   })
 
+  it("requires project and location only for project-scoped Vertex", () => {
+    const missing = validateApiConfigDraft(draft({
+      protocol: "vertex-project",
+      baseUrl: "https://aiplatform.googleapis.com",
+      model: "gemini-2.5-flash-image",
+      projectId: "",
+      location: "",
+    }))
+    expect(missing.canSave).toBe(false)
+    expect(messagesFor(missing, "projectId")).toHaveLength(1)
+    expect(messagesFor(missing, "location")).toHaveLength(1)
+
+    expect(validateApiConfigDraft(draft({
+      protocol: "vertex-project",
+      baseUrl: "https://aiplatform.googleapis.com",
+      model: "gemini-2.5-flash-image",
+      projectId: "neat-gasket-504407-s6",
+      location: "global",
+    })).canSave).toBe(true)
+  })
+
   it("collects every problem in one pass", () => {
     // Reporting one at a time turns setup into a guessing game.
     const result = validateApiConfigDraft(

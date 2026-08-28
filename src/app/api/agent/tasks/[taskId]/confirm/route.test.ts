@@ -27,6 +27,7 @@ describe("POST /api/agent/tasks/:taskId/confirm", () => {
   it("continues a task that is waiting for prompt confirmation", async () => {
     const task = createAgentTask(
       {
+        projectId: "project-a",
         userInstruction: "生成春天的图片",
         executionMode: "confirm",
       },
@@ -47,6 +48,8 @@ describe("POST /api/agent/tasks/:taskId/confirm", () => {
     const response = await POST(
       new Request("http://localhost/api/agent/tasks/task-confirm/confirm", {
         method: "POST",
+        body: JSON.stringify({ projectId: "project-a" }),
+        headers: { "content-type": "application/json" },
       }),
       { params: Promise.resolve({ taskId: "task-confirm" }) }
     )
@@ -57,5 +60,27 @@ describe("POST /api/agent/tasks/:taskId/confirm", () => {
     expect(response.status).toBe(200)
     expect(payload.task.status).toBe("planning")
     expect(payload.task.promptConfirmedAt).toBeTruthy()
+  })
+
+  it("returns 404 when the project scope does not match", async () => {
+    const task = createAgentTask(
+      { projectId: "project-a", userInstruction: "生成图片" },
+      { id: "task-confirm-other", now: "2026-07-29T10:00:00.000Z" }
+    )
+    await createStoredAgentTask(
+      agentTaskSchema.parse({ ...task, status: "awaiting-confirmation" }),
+      root
+    )
+
+    const response = await POST(
+      new Request("http://localhost/api/agent/tasks/task-confirm-other/confirm", {
+        method: "POST",
+        body: JSON.stringify({ projectId: "project-b" }),
+        headers: { "content-type": "application/json" },
+      }),
+      { params: Promise.resolve({ taskId: "task-confirm-other" }) }
+    )
+
+    expect(response.status).toBe(404)
   })
 })

@@ -13,20 +13,23 @@ type CanvasProjectHeaderProps = {
   readonly onProjectNameChange: (value: string) => void
   readonly onCanvasChange: (value: string) => void
   readonly onAddCanvas: () => void
+  readonly onBackHome?: () => void
+  readonly onAllProjects?: () => void
+  readonly onCreateProject?: () => void
 }
 
 export function CanvasProjectHeader(props: CanvasProjectHeaderProps) {
-  const { projectName, canvasName, canvases, onProjectNameChange, onCanvasChange, onAddCanvas } = props
+  const { projectName, canvasName, canvases, onProjectNameChange, onCanvasChange, onAddCanvas, onBackHome, onAllProjects, onCreateProject } = props
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(projectName)
-  const [open, setOpen] = useState(false)
+  const [openMenu, setOpenMenu] = useState<"project" | "canvas" | null>(null)
   const rootRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
-    if (!open) return
+    if (!openMenu) return
     const close = (event: globalThis.KeyboardEvent | PointerEvent) => {
-      if (event instanceof globalThis.KeyboardEvent && event.key === "Escape") setOpen(false)
-      if (event instanceof PointerEvent && !rootRef.current?.contains(event.target as Node)) setOpen(false)
+      if (event instanceof globalThis.KeyboardEvent && event.key === "Escape") setOpenMenu(null)
+      if (event instanceof PointerEvent && !rootRef.current?.contains(event.target as Node)) setOpenMenu(null)
     }
     document.addEventListener("keydown", close)
     document.addEventListener("pointerdown", close)
@@ -34,7 +37,7 @@ export function CanvasProjectHeader(props: CanvasProjectHeaderProps) {
       document.removeEventListener("keydown", close)
       document.removeEventListener("pointerdown", close)
     }
-  }, [open])
+  }, [openMenu])
 
   const commit = () => {
     onProjectNameChange(normalizeProjectName(draft))
@@ -63,18 +66,29 @@ export function CanvasProjectHeader(props: CanvasProjectHeaderProps) {
       ) : (
         <button data-canvas-node-interactive type="button" className="canvas-project-header__name" aria-label={`重命名项目：${projectName}`} onClick={beginEditing} onDoubleClick={beginEditing}>{projectName}</button>
       )}
-      <button data-canvas-node-interactive type="button" className="canvas-project-header__menu-trigger" aria-label="项目与画布" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+      <button data-canvas-node-interactive type="button" className="canvas-project-header__project-menu-trigger" aria-label="项目菜单" aria-expanded={openMenu === "project"} onClick={() => setOpenMenu((current) => current === "project" ? null : "project")}>
+        <ChevronDown size={12} />
+      </button>
+      <button data-canvas-node-interactive type="button" className="canvas-project-header__menu-trigger" aria-label="画布菜单" aria-expanded={openMenu === "canvas"} onClick={() => setOpenMenu((current) => current === "canvas" ? null : "canvas")}>
         <span>{canvasName}</span><ChevronDown size={14} />
       </button>
-      {open && (
+      {openMenu === "project" && (
+        <div className="canvas-project-header__menu canvas-project-header__menu--project" role="menu" aria-label="项目">
+          <header><strong>项目</strong><button data-canvas-node-interactive type="button" aria-label="关闭项目菜单" onClick={() => setOpenMenu(null)}><X size={14} /></button></header>
+          {onBackHome && <button data-canvas-node-interactive type="button" role="menuitem" onClick={onBackHome}>回到主页</button>}
+          {onAllProjects && <button data-canvas-node-interactive type="button" role="menuitem" onClick={onAllProjects}>全部项目</button>}
+          {onCreateProject && <button data-canvas-node-interactive type="button" role="menuitem" onClick={onCreateProject}>创建新项目</button>}
+        </div>
+      )}
+      {openMenu === "canvas" && (
         <div className="canvas-project-header__menu" role="menu" aria-label="画布">
-          <header><strong>画布</strong><button data-canvas-node-interactive type="button" aria-label="关闭画布菜单" onClick={() => setOpen(false)}><X size={14} /></button></header>
+          <header><strong>画布</strong><button data-canvas-node-interactive type="button" aria-label="关闭画布菜单" onClick={() => setOpenMenu(null)}><X size={14} /></button></header>
           {canvases.map((name) => (
-            <button data-canvas-node-interactive key={name} type="button" role="menuitem" aria-label={name} onClick={() => onCanvasChange(name)}>
+            <button data-canvas-node-interactive key={name} type="button" role="menuitem" aria-label={name} onClick={() => { onCanvasChange(name); setOpenMenu(null) }}>
               <span>{name}</span>{name === canvasName && <Check size={14} />}
             </button>
           ))}
-          <button data-canvas-node-interactive type="button" className="canvas-project-header__add" aria-label="新增画布" onClick={onAddCanvas}><Plus size={14} />新增画布</button>
+          <button data-canvas-node-interactive type="button" className="canvas-project-header__add" aria-label="新增画布" onClick={() => { onAddCanvas(); setOpenMenu(null) }}><Plus size={14} />新增画布</button>
         </div>
       )}
     </header>

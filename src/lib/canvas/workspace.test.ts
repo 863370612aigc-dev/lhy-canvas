@@ -4,6 +4,7 @@ import {
   CANVAS_WORKSPACE_CHANGED_EVENT,
   CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT,
   safeWorkspaceFileName,
+  workspaceProjectDirectories,
   workspaceExtensionForMimeType,
   writeWorkspaceFileToHandle,
   type WorkspaceDirectoryHandle,
@@ -109,6 +110,18 @@ function installNativeBrowser(options: {
 }
 
 describe("canvas workspace", () => {
+  it("isolates project workspace files while preserving the legacy root", () => {
+    expect(workspaceProjectDirectories("legacy", "notes")).toEqual(["notes"])
+    expect(workspaceProjectDirectories("project-a", "notes")).toEqual([
+      "projects",
+      "project-a",
+      "notes",
+    ])
+    expect(() => workspaceProjectDirectories("../escape", "notes")).toThrow(
+      "项目 ID 无效"
+    )
+  })
+
   it("normalizes unsafe file names without losing readable labels", () => {
     expect(safeWorkspaceFileName('任务 01: "春日/封面"', "note")).toBe(
       "任务-01-春日-封面"

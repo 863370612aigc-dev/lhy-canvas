@@ -31,6 +31,15 @@ describe("canvas agent task machine", () => {
     })
   })
 
+  it("keeps the project scope on a newly created task", () => {
+    const task = createAgentTask(
+      { projectId: "project-a", userInstruction: "生成图片" },
+      { id: "agent-task-project", eventId: "event-project", now: "2026-07-25T01:00:00.000Z" }
+    )
+
+    expect(task.projectId).toBe("project-a")
+  })
+
   it("allows a compiled prompt to wait for user confirmation", () => {
     const queued = createAgentTask(
       {

@@ -35,7 +35,7 @@ describe("GET /api/agent/tasks/:taskId", () => {
     await createStoredAgentTask(task, root)
 
     const response = await GET(
-      new Request("http://localhost/api/agent/tasks/task-detail"),
+      new Request("http://localhost/api/agent/tasks/task-detail?projectId=legacy"),
       { params: Promise.resolve({ taskId: "task-detail" }) }
     )
     const payload = (await response.json()) as { task: { id: string } }
@@ -46,7 +46,7 @@ describe("GET /api/agent/tasks/:taskId", () => {
 
   it("returns 404 for missing tasks", async () => {
     const response = await GET(
-      new Request("http://localhost/api/agent/tasks/missing"),
+      new Request("http://localhost/api/agent/tasks/missing?projectId=legacy"),
       { params: Promise.resolve({ taskId: "missing" }) }
     )
 

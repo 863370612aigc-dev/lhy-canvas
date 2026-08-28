@@ -25,7 +25,7 @@ afterEach(async () => {
 describe("POST /api/agent/tasks/:taskId/cancel", () => {
   it("cancels an unfinished task", async () => {
     const task = createAgentTask(
-      { userInstruction: "生成海报" },
+      { projectId: "project-a", userInstruction: "生成海报" },
       {
         id: "task-cancel",
         eventId: "event-cancel-source",
@@ -37,6 +37,8 @@ describe("POST /api/agent/tasks/:taskId/cancel", () => {
     const response = await POST(
       new Request("http://localhost/api/agent/tasks/task-cancel/cancel", {
         method: "POST",
+        body: JSON.stringify({ projectId: "project-a" }),
+        headers: { "content-type": "application/json" },
       }),
       { params: Promise.resolve({ taskId: "task-cancel" }) }
     )
@@ -44,5 +46,24 @@ describe("POST /api/agent/tasks/:taskId/cancel", () => {
 
     expect(response.status).toBe(200)
     expect(payload.task.status).toBe("cancelled")
+  })
+
+  it("returns 404 for another project scope", async () => {
+    const task = createAgentTask(
+      { projectId: "project-a", userInstruction: "生成海报" },
+      { id: "task-cancel-other", now: "2026-07-25T10:00:00.000Z" }
+    )
+    await createStoredAgentTask(task, root)
+
+    const response = await POST(
+      new Request("http://localhost/api/agent/tasks/task-cancel-other/cancel", {
+        method: "POST",
+        body: JSON.stringify({ projectId: "project-b" }),
+        headers: { "content-type": "application/json" },
+      }),
+      { params: Promise.resolve({ taskId: "task-cancel-other" }) }
+    )
+
+    expect(response.status).toBe(404)
   })
 })

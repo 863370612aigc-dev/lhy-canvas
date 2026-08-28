@@ -48,7 +48,7 @@ export async function writeAgentTaskToCanvas(
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(acknowledgement),
+      body: JSON.stringify({ projectId: task.projectId ?? "legacy", ...acknowledgement }),
     }
   )
   const payload = (await response.json()) as {

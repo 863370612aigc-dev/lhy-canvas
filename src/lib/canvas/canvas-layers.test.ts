@@ -48,6 +48,7 @@ const LADDER = [
   "canvas-z-rail",
   "canvas-z-panel",
   "canvas-z-dialog",
+  "canvas-z-dialog-menu",
 ] as const
 
 describe("canvas layering ladder", () => {
@@ -78,6 +79,7 @@ describe("canvas layering ladder", () => {
   it("puts transient surfaces over the furniture they cover", () => {
     expect(tokenValue("canvas-z-app-chrome")).toBeLessThan(tokenValue("canvas-z-canvas-menu"))
     expect(tokenValue("canvas-z-rail")).toBeLessThan(tokenValue("canvas-z-dialog"))
+    expect(tokenValue("canvas-z-dialog")).toBeLessThan(tokenValue("canvas-z-dialog-menu"))
   })
 })
 
@@ -97,7 +99,7 @@ describe("canvas layering wiring", () => {
       ".canvas-add-node-menu__backdrop": "var(--canvas-z-canvas-menu)",
       ".canvas-add-node-menu": "calc(var(--canvas-z-canvas-menu) + 1)",
       ".canvas-project-header__menu": "var(--canvas-z-app-menu)",
-      ".dark-select__listbox": "var(--canvas-z-app-menu)",
+      ".dark-select__listbox": "var(--canvas-z-dialog-menu)",
       ".image-generation-settings__popover": "var(--canvas-z-app-menu)",
       ".canvas-editor-overlay": "var(--canvas-z-dialog)",
       ".canvas-api-config-backdrop": "var(--canvas-z-dialog)",

@@ -8,9 +8,9 @@ import {
 } from "../canvas/asset-storage"
 import {
   assertSafeUserDataPath,
-  ensureUserDataArea,
   inspectUserDataArea,
 } from "../canvas/user-data-root"
+import { ensureCanvasBackupArea, inspectCanvasBackupArea } from "./project-scope"
 import {
   buildCanvasBackup,
   inspectCanvasBackup,
@@ -94,7 +94,7 @@ export type UntouchedCanvasComparison =
       serverRevision: string
       mutationsBlocked: true
       importAllowed: false
-      choices: ["use-browser", "use-server"]
+      choices: ["use-server"] | ["use-browser", "use-server"]
     }
 
 type PreparedCurrentCanvas = {
@@ -110,7 +110,7 @@ export async function readCurrentCanvasState(
 ): Promise<StoredCurrentCanvasState | null> {
   let raw: string
   try {
-    await inspectUserDataArea("current", options)
+    await inspectCanvasBackupArea("current", options)
     const path = currentStateFilePath(options)
     await assertSafeUserDataPath(path, options)
     raw = await readFile(path, "utf8")
@@ -158,7 +158,7 @@ export async function compareUntouchedBrowserCanvas(
       serverRevision: server.revision,
       mutationsBlocked: true,
       importAllowed: false,
-      choices: ["use-browser", "use-server"],
+      choices: ["use-server"],
     }
   }
 
@@ -237,7 +237,7 @@ export async function publishCurrentCanvas(
     }
 
     try {
-      await ensureUserDataArea("current", options)
+      await ensureCanvasBackupArea("current", options)
       await atomicWriteStoreFile(
         currentStateFilePath(options),
         stableStringify(state),

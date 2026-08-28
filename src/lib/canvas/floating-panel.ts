@@ -3,6 +3,10 @@ import type { Bounds } from "./types"
 const GENERATION_PANEL_MIN_SCALE = 0.42
 const GENERATION_PANEL_ZOOM_AMPLIFICATION = 1.2
 
+export function hasFloatingGenerationPanel(kind?: string): boolean {
+  return kind === "holder" || kind === "text" || kind === "video"
+}
+
 export function generationPanelScaleForZoom(zoom: number): number {
   const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
   const scaled = Math.min(1, Math.max(

@@ -33,7 +33,7 @@ const multipartFieldsSchema = z
   .strict()
 
 export async function POST(request: Request) {
-  return canvasBackupRoute(async () => {
+  return canvasBackupRoute(request, async (options) => {
     const contentType = request.headers.get("content-type") ?? ""
     const mediaType = contentType.split(";", 1)[0].trim().toLowerCase()
     if (mediaType === "application/json") {
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
         source: { kind: "stored", backupId: input.backupId },
         browserBaseRevision: input.browserBaseRevision,
         browserSafetyBackupId: input.browserSafetyBackupId,
-      })
+      }, options)
       return jsonResponse({ preview })
     }
 
@@ -101,7 +101,7 @@ export async function POST(request: Request) {
       source: { kind: "upload", bytes: archive.bytes },
       browserBaseRevision: fields.browserBaseRevision,
       browserSafetyBackupId: fields.browserSafetyBackupId,
-    })
+    }, options)
     return jsonResponse({ preview })
   })
 }

@@ -7,6 +7,7 @@ import {
 } from "./task-schema"
 
 type CreateAgentTaskInput = {
+  projectId?: string
   userInstruction: string
   executionMode?: AgentExecutionMode
   requestedOutputCount?: number
@@ -107,6 +108,7 @@ export function createAgentTask(
   const now = overrides.now ?? nowIso()
   const task: AgentTask = {
     id: overrides.id ?? createId("agent-task"),
+    projectId: input.projectId ?? "legacy",
     revision: 0,
     source: "asui-canvas-agent",
     status: "queued",

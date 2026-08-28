@@ -352,10 +352,19 @@ function validateBrowserCanvasAssetUrl(input: string) {
 }
 
 export function createCanvasBackupApiClient(
-  options: { readonly fetcher?: typeof fetch } = {}
+  options: { readonly fetcher?: typeof fetch; readonly projectId?: string } = {}
 ): CanvasBackupApiClient {
   const fetcher = options.fetcher ?? fetch
-  const json = <T>(url: string, init?: RequestInit) => requestJson<T>(fetcher, url, init)
+  const projectId = options.projectId === "legacy" ? "" : options.projectId?.trim() ?? ""
+  if (projectId && !/^[a-z0-9][a-z0-9_-]{0,127}$/.test(projectId)) {
+    throw new CanvasBackupClientError("invalid-project-id", "项目标识无效", 400, false)
+  }
+  const scopedFetcher: typeof fetch = (input, init = {}) => {
+    const headers = new Headers(init.headers)
+    if (projectId) headers.set("x-lhy-canvas-project", projectId)
+    return fetcher(input, { ...init, headers })
+  }
+  const json = <T>(url: string, init?: RequestInit) => requestJson<T>(scopedFetcher, url, init)
 
   return {
     async getState() {
@@ -394,7 +403,7 @@ export function createCanvasBackupApiClient(
     },
     async downloadBackup(backupId) {
       assertSafeId(backupId)
-      const response = await fetcher(
+      const response = await scopedFetcher(
         `/api/canvas-backups/${encodeURIComponent(backupId)}?download=1`,
         { cache: "no-store" }
       )
@@ -530,8 +539,50 @@ export async function resolveCanvasBoot(input: {
   const comparison = await input.api.compare(
     captured.isEmpty ? null : captured.browser
   )
+  if (comparison.status === "browser-new") {
+    try {
+      const published = await input.api.publish({
+        browser: captured.browser,
+        baseRevision: null,
+        acknowledgement: "browser-new",
+      })
+      if (published.revision !== comparison.browserRevision) {
+        throw new CanvasBackupClientError(
+          "server-revision-mismatch",
+          "浏览器画布首次同步后的版本校验失败",
+          409,
+          true
+        )
+      }
+      const synchronized: UntouchedCanvasComparison = {
+        status: "equal",
+        browserRevision: published.revision,
+        serverRevision: published.revision,
+        mutationsBlocked: false,
+        importAllowed: true,
+        choices: [],
+      }
+      input.onState?.("ready")
+      return {
+        state: "ready",
+        capture: captured,
+        serverState: published,
+        comparison: synchronized,
+        pendingRestore: null,
+      }
+    } catch {
+      input.onState?.("conflict")
+      return {
+        state: "conflict",
+        capture: captured,
+        serverState: status.state,
+        comparison,
+        pendingRestore: null,
+      }
+    }
+  }
   const state =
-    comparison.status === "browser-new" || comparison.status === "conflict"
+    comparison.status === "conflict"
       ? "conflict"
       : "ready"
   input.onState?.(state)
@@ -668,6 +719,27 @@ export type CanvasRestoreAdapter<Parsed = unknown> = {
   clearHistory(): void
   captureRevision(): Promise<string>
   rehydrateVersions(canvas: CanvasDocument): void
+}
+
+export async function loadStoredServerCanvasIntoEmptyBrowser<Parsed>(input: {
+  readonly api: CanvasBackupApiClient
+  readonly serverState: StoredCurrentCanvasState
+  readonly adapter: CanvasRestoreAdapter<Parsed>
+}) {
+  const parsedServer = await input.adapter.parseCanvas(input.serverState.canvas)
+  await input.adapter.loadParsedCanvas(parsedServer)
+  input.adapter.clearHistory()
+  input.adapter.rehydrateVersions(input.serverState.canvas)
+  const revision = await input.adapter.captureRevision()
+  if (revision !== input.serverState.revision) {
+    throw new CanvasBackupClientError(
+      "server-revision-mismatch",
+      "本机安全副本载入后校验失败",
+      409,
+      true
+    )
+  }
+  return { revision }
 }
 
 export async function loadStoredServerCanvasWithSafety<Parsed>(input: {

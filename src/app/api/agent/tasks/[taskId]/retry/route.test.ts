@@ -28,7 +28,7 @@ afterEach(async () => {
 describe("POST /api/agent/tasks/:taskId/retry", () => {
   it("creates a new queued task linked to the source", async () => {
     const source = createAgentTask(
-      { userInstruction: "生成海报" },
+      { projectId: "project-a", userInstruction: "生成海报" },
       {
         id: "task-retry-source",
         eventId: "event-retry-source",
@@ -44,6 +44,8 @@ describe("POST /api/agent/tasks/:taskId/retry", () => {
     const response = await POST(
       new Request("http://localhost/api/agent/tasks/task-retry-source/retry", {
         method: "POST",
+        body: JSON.stringify({ projectId: "project-a" }),
+        headers: { "content-type": "application/json" },
       }),
       { params: Promise.resolve({ taskId: "task-retry-source" }) }
     )
@@ -54,6 +56,7 @@ describe("POST /api/agent/tasks/:taskId/retry", () => {
     expect(response.status).toBe(201)
     expect(payload.task).toMatchObject({
       status: "queued",
+      projectId: "project-a",
       retryOfTaskId: "task-retry-source",
     })
     expect(payload.task.id).not.toBe("task-retry-source")

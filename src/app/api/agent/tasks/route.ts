@@ -6,6 +6,7 @@ import { createStoredCanvasContextSnapshot } from "../../../../lib/canvas-agent/
 import { isCanvasAgentEnabled } from "../../../../lib/canvas-agent/feature-flags"
 import { recoverAgentTasks } from "../../../../lib/canvas-agent/recovery"
 import { createAgentTask } from "../../../../lib/canvas-agent/task-machine"
+import { agentProjectIdSchema } from "../../../../lib/canvas-agent/task-schema"
 import {
   createStoredAgentTask,
 } from "../../../../lib/canvas-agent/task-store"
@@ -14,6 +15,7 @@ export const runtime = "nodejs"
 
 const requestSchema = z
   .object({
+    projectId: agentProjectIdSchema,
     userInstruction: z.string().trim().min(1).max(20_000),
     executionMode: z.enum(["auto", "confirm"]).default("confirm"),
     requestedOutputCount: z.number().int().min(1).max(12).optional(),
@@ -35,14 +37,23 @@ function unavailable() {
   return NextResponse.json({ error: "Not found" }, { status: 404 })
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   if (!isCanvasAgentEnabled()) {
     return unavailable()
   }
 
   try {
-    return NextResponse.json({ tasks: await recoverAgentTasks() })
+    const projectId = agentProjectIdSchema.parse(
+      new URL(request.url).searchParams.get("projectId")
+    )
+    const tasks = await recoverAgentTasks()
+    return NextResponse.json({
+      tasks: tasks.filter((task) => (task.projectId ?? "legacy") === projectId),
+    })
   } catch (error) {
+    if (error instanceof z.ZodError) {
+      return NextResponse.json({ error: "Invalid project id" }, { status: 400 })
+    }
     return NextResponse.json(
       {
         error:

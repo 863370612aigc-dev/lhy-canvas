@@ -6,6 +6,7 @@ import {
   canContinueClarification,
   continuationRequestOverrides,
 } from "./continuation-request"
+import { agentTaskActionUrl, agentTasksUrl } from "./use-agent-tasks"
 
 function task(overrides: Partial<AgentTask> = {}): AgentTask {
   return {
@@ -42,5 +43,17 @@ describe("continuationRequestOverrides", () => {
     expect(canContinueClarification(task(), "builtin-image-to-3d")).toBe(false)
     expect(canContinueClarification(task(), "builtin-cover-design")).toBe(true)
     expect(canContinueClarification(task())).toBe(true)
+  })
+})
+
+describe("agent task project scope", () => {
+  it("includes the project in task list requests", () => {
+    expect(agentTasksUrl("project-a")).toBe("/api/agent/tasks?projectId=project-a")
+  })
+
+  it("includes the project in task action requests", () => {
+    expect(agentTaskActionUrl("task-1", "project-a", "confirm")).toBe(
+      "/api/agent/tasks/task-1/confirm?projectId=project-a"
+    )
   })
 })

@@ -80,6 +80,7 @@ function plan(): StructuredAgentPlan {
 function sourceTask(overrides: Partial<AgentTask> = {}) {
   return agentTaskSchema.parse({
     id: "task-source",
+    projectId: "project-a",
     revision: 0,
     source: "asui-canvas-agent",
     status: "executing",
@@ -190,6 +191,7 @@ describe("retryAgentTask", () => {
 
     expect(retried).toMatchObject({
       id: "task-retry",
+      projectId: "project-a",
       status: "queued",
       retryOfTaskId: "task-source",
       userInstruction: "生成两张图片",
@@ -202,6 +204,16 @@ describe("retryAgentTask", () => {
     })
     expect((await getStoredAgentTask("task-source", root))?.task).toEqual(failed)
     expect((await getStoredAgentTask("task-retry", root))?.task).toEqual(retried)
+  })
+
+  it("rejects operations from another project scope", async () => {
+    const root = await createRoot()
+    const failed = sourceTask({ status: "failed", completedAt: now })
+    await createStoredAgentTask(failed, root)
+
+    await expect(
+      retryAgentTask("task-source", { root, projectId: "project-b" })
+    ).rejects.toThrow("task not found")
   })
 })
 

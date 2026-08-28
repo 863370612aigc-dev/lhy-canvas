@@ -3,7 +3,8 @@ import { lstat, readFile, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import { CanvasAssetError, readCanvasAssetUrl } from "../canvas/asset-storage"
-import { assertSafeUserDataPath, inspectUserDataArea } from "../canvas/user-data-root"
+import { assertSafeUserDataPath } from "../canvas/user-data-root"
+import { inspectCanvasBackupArea } from "./project-scope"
 import { buildCanvasBackup, inspectCanvasBackup } from "./archive"
 import { readCurrentCanvasState } from "./current-state"
 import {
@@ -228,7 +229,7 @@ export async function listStoredCanvasBackups(
 ): Promise<StoredCanvasBackupSummary[]> {
   let backupRoot: string
   try {
-    backupRoot = await inspectUserDataArea("backup", options)
+    backupRoot = await inspectCanvasBackupArea("backup", options)
   } catch (error) {
     if (isMissing(error)) return []
     throw new CanvasBackupStoreError(

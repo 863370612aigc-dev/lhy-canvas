@@ -39,7 +39,7 @@ import {
   useValue,
   VideoShapeUtil,
 } from "tldraw"
-import { LoaderCircle, Plus, Scissors, Sparkles, Video } from "lucide-react"
+import { LoaderCircle, Plus, Scissors, Sparkles } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { CanvasGenerationStatusOverlay } from "@/components/canvas/canvas-generation-status-overlay"
@@ -54,15 +54,24 @@ import { CanvasAddNodeMenu } from "@/components/canvas/canvas-add-node-menu"
 import { CanvasAgentReopenHandle } from "@/components/canvas/canvas-agent-reopen-handle"
 import {
   buildAddNodeMenuGroups,
-  clampAddNodeMenuPosition,
   shouldOpenAddNodeMenu,
   type AddNodeMenuItemId,
 } from "@/lib/canvas/add-node-menu"
 import { CanvasIdleDotGrid } from "@/components/canvas/canvas-idle-dot-grid"
+import { CanvasConnectorMenu } from "@/components/canvas/canvas-connector-menu"
+import { connectorMenuTargetKind, type ConnectorMenuItemId } from "@/lib/canvas/connector-menu"
+import type { ComposerTextSource } from "@/lib/canvas/composer-sources"
+import {
+  buildTextIterationContext,
+  completeTextIterationMeta,
+  getPendingTextComposerPrompt,
+} from "@/lib/canvas/text-node-iteration"
 import { CanvasMediaNodeOverlay } from "@/components/canvas/canvas-media-node-chrome"
+import { AgentPromptCard } from "@/components/canvas/agent-prompt-card"
 import { ScriptNodeCard } from "@/components/canvas/script-node-card"
 import { TextNodeCard } from "@/components/canvas/text-node-card"
 import { TldrawProjectMenu } from "@/components/canvas/tldraw-project-menu"
+import { CanvasProjectProvider } from "@/components/canvas/canvas-project-context"
 import {
   CanvasNodeLinkLayer,
   type CanvasNodeLink,
@@ -81,6 +90,10 @@ import {
 import { CanvasApiConfigDialog } from "@/components/canvas/canvas-toolbar"
 import { CodexTaskPanel, type ResolvedCodexCanvasContext } from "@/components/canvas/codex-task-panel"
 import { GenerationPanel, type VideoResolution } from "@/components/canvas/generation-panel"
+import {
+  TextNodeComposer,
+  type TextNodeComposerStatus,
+} from "@/components/canvas/text-node-composer"
 import {
   CanvasRecoveryPendingError,
   canvasCommandBridge,
@@ -177,13 +190,18 @@ import {
   generationPanelScaleForZoom,
   generationPanelWidthForViewport,
   getDockedPanelRevealBounds,
+  hasFloatingGenerationPanel,
   placeFloatingPanel,
 } from "@/lib/canvas/floating-panel"
+import {
+  canvasNodeChildAcceptance,
+  findNestedCanvasNodeFrameIds,
+} from "@/lib/canvas/node-containment"
 import {
   fitImportedImageCanvasSize,
   insetCanvasMediaBounds,
 } from "@/lib/canvas/media-layout"
-import { CANVAS_PERSISTENCE_KEY, IMAGE_VERSION_STORAGE_KEY } from "@/lib/canvas/persistence"
+import { IMAGE_VERSION_STORAGE_KEY } from "@/lib/canvas/persistence"
 import {
   CANVAS_WORKSPACE_CHANGED_EVENT,
   CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT,
@@ -196,14 +214,15 @@ import {
 import { generatePoster } from "@/lib/canvas/poster-generator"
 import { persistImageVersion } from "@/lib/canvas/image-version-persistence"
 import {
-  canvasBackupApiClient,
   captureBrowserCanvas,
+  createCanvasBackupApiClient,
   createCurrentCanvasManualBackup,
   executeCanvasRestore,
   persistReadyCanvasWorkspace,
   publishReadyCanvasMirror,
   runGuardedCanvasBoot,
   resumeCanvasRestore,
+  loadStoredServerCanvasIntoEmptyBrowser,
   loadStoredServerCanvasWithSafety,
   type CanvasBootState,
   type CapturedBrowserCanvas,
@@ -337,6 +356,16 @@ const is3dPreviewShape = (shape?: TLShape | null) => {
 const is3dModelShape = (shape?: TLShape | null) => {
   const meta = shapeMeta(shape)
   return meta.kind === "3d-model" || meta.asuiNode === "3d-model"
+}
+
+function detachNestedCanvasNodeFrames(editor: Editor) {
+  const nestedNodeIds = findNestedCanvasNodeFrameIds(editor.getCurrentPageShapes())
+  if (nestedNodeIds.length === 0) return
+
+  editor.run(
+    () => editor.reparentShapes(nestedNodeIds as TLShapeId[], editor.getCurrentPageId()),
+    { history: "ignore" }
+  )
 }
 
 function expandScriptNodeToImageNodes(editor: Editor, scriptShapeId: TLShapeId) {
@@ -630,6 +659,11 @@ function expandStoryboardImagesToVideoNodes(editor: Editor, scriptShapeId: TLSha
 }
 
 class AsuiFrameShapeUtil extends FrameShapeUtil {
+  override canReceiveNewChildrenOfType(shape: TLFrameShape, type: TLShape["type"]) {
+    const decision = canvasNodeChildAcceptance(shapeMeta(shape), type)
+    return decision ?? super.canReceiveNewChildrenOfType(shape, type)
+  }
+
   override hideResizeHandles(shape: TLFrameShape) {
     return (
       isImageHolderShape(shape) ||
@@ -769,6 +803,20 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
       const promptContent = String(
         shapeMeta(shape).agentPromptContent ?? ""
       )
+      const updatePromptContent = (nextContent: string) => {
+        const current = this.editor.getShape(shape.id)
+        if (!current) return
+        this.editor.updateShape({
+          id: current.id,
+          type: current.type,
+          meta: {
+            ...shapeMeta(current),
+            agentPromptContent: nextContent,
+            content: nextContent,
+            updatedAt: new Date().toISOString(),
+          },
+        })
+      }
       return (
         <div className="asui-agent-prompt-frame">
           {content}
@@ -777,36 +825,23 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
             data-canvas-node-interactive
             style={{ width: shape.props.w, height: shape.props.h }}
           >
-            <div className="asui-agent-prompt-document">
-              {promptContent.split("\n").map((line, index) => {
-                const headingLevel = line.match(/^(#{1,3})\s+(.+)$/)
-                if (headingLevel) {
-                  const Tag =
-                    headingLevel[1].length === 1
-                      ? "h2"
-                      : headingLevel[1].length === 2
-                        ? "h3"
-                        : "h4"
-                  return <Tag key={`${index}-${line}`}>{headingLevel[2]}</Tag>
-                }
-                if (line.startsWith("- ")) {
-                  return (
-                    <p className="is-list-item" key={`${index}-${line}`}>
-                      {line.slice(2)}
-                    </p>
-                  )
-                }
-                return line ? (
-                  <p key={`${index}-${line}`}>{line}</p>
-                ) : (
-                  <span
-                    className="asui-agent-prompt-spacer"
-                    key={`spacer-${index}`}
-                    aria-hidden="true"
-                  />
-                )
-              })}
-            </div>
+            <AgentPromptCard
+              content={promptContent}
+              onCommit={updatePromptContent}
+              onResize={(delta) => {
+                const next = resizeCanvasNodeSize({
+                  kind: "text",
+                  initial: { width: shape.props.w, height: shape.props.h },
+                  delta,
+                  zoom: this.editor.getZoomLevel(),
+                })
+                this.editor.updateShape({
+                  id: shape.id,
+                  type: shape.type,
+                  props: { w: next.width, h: next.height },
+                })
+              }}
+            />
           </HTMLContainer>
         </div>
       )
@@ -814,21 +849,11 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
 
     if (isTextNodeShape(shape)) {
       const meta = shapeMeta(shape)
-      const config = readApiConfigFromSession()
       const prompt = typeof meta.prompt === "string" ? meta.prompt : ""
       const textContent = typeof meta.content === "string" ? meta.content : ""
       const editorMode = meta.editorMode === "writing" || prompt || textContent
         ? "writing"
         : "starter"
-      const modelId = resolveNodeModelId(meta, config.textModel)
-      const modelChoices = buildNodeModelChoices({
-        catalogModels: listCatalogModels(readModelCatalogFromSession(), {
-          baseUrl: config.textBaseUrl,
-          modality: "text",
-        }),
-        currentModel: modelId,
-        fallbackModel: config.textModel,
-      })
       const updateTextNode = (patch: Record<string, unknown>) => {
         const current = this.editor.getShape(shape.id)
         if (!current) return
@@ -855,10 +880,7 @@ class AsuiFrameShapeUtil extends FrameShapeUtil {
             <TextNodeCard
               mode={editorMode}
               content={textContent}
-              modelId={modelId}
-              modelChoices={modelChoices}
               onContentChange={(value) => updateTextNode({ content: value, prompt: value })}
-              onModelChange={(value) => updateTextNode({ modelId: value.trim() })}
               onStartWriting={() => updateTextNode({ editorMode: "writing" })}
               onCreateTextToVideo={() => createTextToVideoWorkflow(this.editor, shape.id)}
               onCreateImageToPrompt={() => createImageToPromptWorkflow(this.editor, shape.id)}
@@ -1272,6 +1294,7 @@ type NodeConnectorMenu = {
   x: number
   y: number
   sourceShapeId: TLShapeId
+  sourceKind: CanvasDataNodeKind
   side: ConnectorSide
   pagePoint?: { x: number; y: number }
 }
@@ -2273,6 +2296,10 @@ function getCanvasSelection(shape: TLShape): CanvasSelection {
 
   if (isImageHolderShape(shape)) {
     return { shapeId: shape.id, kind: "holder" }
+  }
+
+  if (isTextNodeShape(shape)) {
+    return { shapeId: shape.id, kind: "text" }
   }
 
   if (shape.type === "image") {
@@ -3757,6 +3784,29 @@ async function getImageNodeReferenceImages(
   return toReferenceResult(resolveCanvasMediaTransfer(transferInputs))
 }
 
+/**
+ * Upstream text the composer should show as numbered chips.
+ *
+ * A linked node that has not produced anything yet is `pending` rather than
+ * `fresh`: the link exists, but this generation will run without it, and the
+ * chip has to say so before the user pays for the run.
+ */
+function getComposerTextSources(
+  editor: Editor,
+  targetShapeId: TLShapeId
+): ComposerTextSource[] {
+  return getCanvasDataTextInputs(editor, targetShapeId).map((input) => {
+    const sourceShape = editor.getShape(input.sourceNodeId as TLShapeId)
+    const excerpt = input.value?.trim() ?? ""
+    return {
+      id: input.sourceNodeId,
+      kind: getCanvasDataNodeKind(sourceShape) === "script" ? "script" : "text",
+      ...(excerpt ? { excerpt } : {}),
+      state: input.state === "fresh" && !excerpt ? "pending" : input.state,
+    }
+  })
+}
+
 function getCanvasDataTextInputs(
   editor: Editor,
   targetShapeId: TLShapeId
@@ -3801,9 +3851,17 @@ function getCanvasDataTextInputs(
   })
 }
 
-export function AiCanvas() {
-  useEffect(() => installBrowserZoomGuard(), [])
+export type AiCanvasProps = {
+  readonly projectId: string
+  readonly persistenceKey: string
+}
 
+export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
+  useEffect(() => installBrowserZoomGuard(), [])
+  const backupApi = useMemo(
+    () => createCanvasBackupApiClient({ projectId }),
+    [projectId]
+  )
 
   const editorRef = useRef<Editor | null>(null)
   const unlistenRef = useRef<(() => void) | null>(null)
@@ -3815,6 +3873,7 @@ export function AiCanvas() {
   const readyEpochRef = useRef(0)
   const mountGenerationRef = useRef(0)
   const canvasActivatedRef = useRef(false)
+  const autoServerRecoveryRevisionRef = useRef("")
   const canvasFileHandlerRegisteredRef = useRef(false)
   const versionsRef = useRef<ImageVersion[]>([])
   const untouchedCaptureRef = useRef<CapturedBrowserCanvas | null>(null)
@@ -3858,6 +3917,12 @@ export function AiCanvas() {
   const [dataNodeLinks, setDataNodeLinks] = useState<CanvasNodeLink[]>([])
   const [versionNodeLinks, setVersionNodeLinks] = useState<CanvasNodeLink[]>([])
   const [selectedDataNodeHasUsableText, setSelectedDataNodeHasUsableText] = useState(false)
+  const [selectedTextSources, setSelectedTextSources] = useState<ComposerTextSource[]>([])
+  const [selectedTextContent, setSelectedTextContent] = useState("")
+  const [textPrompt, setTextPrompt] = useState("")
+  const [textModel, setTextModel] = useState("")
+  const [textStatus, setTextStatus] = useState<TextNodeComposerStatus>("idle")
+  const [textStatusDetail, setTextStatusDetail] = useState("")
   const [selectedDataNodeState, setSelectedDataNodeState] = useState<CanvasDataState>("fresh")
   const [pendingReferenceCount, setPendingReferenceCount] = useState(0)
   const [canvasDataNodes, setCanvasDataNodes] = useState<CanvasDataNodeOverlay[]>([])
@@ -4235,6 +4300,17 @@ export function AiCanvas() {
         )
       )
     ))
+    setSelectedTextSources(
+      nextSelectedDataNodeId ? getComposerTextSources(editor, nextSelectedDataNodeId) : []
+    )
+    const selectedTextShape = nextSelection?.kind === "text"
+      ? editor.getShape(nextSelection.shapeId as TLShapeId)
+      : null
+    setSelectedTextContent(
+      selectedTextShape
+        ? getStringMetaValue(shapeMeta(selectedTextShape), "content") ?? ""
+        : ""
+    )
     setSelectedDataNodeState(
       nextSelectedDataNodeId
         ? getEffectiveCanvasDataNodeState(editor, nextSelectedDataNodeId)
@@ -4337,6 +4413,23 @@ export function AiCanvas() {
           setPendingReferenceCount(result.pendingCount)
         }
       })
+    } else if (nextSelection?.kind === "text") {
+      setImageNodeReferenceImages([])
+      setVideoReferenceImages([])
+      setSizeBar(null)
+      const shape = editor.getShape(nextSelection.shapeId as TLShapeId)
+      const meta = shapeMeta(shape)
+      setTextPrompt(getPendingTextComposerPrompt(meta))
+      setTextModel(resolveNodeModelId(meta, readApiConfigFromSession().textModel))
+      setTextStatus("idle")
+      setTextStatusDetail("")
+      const viewportBounds = getViewportShapeBounds(editor, nextSelection.shapeId as TLShapeId)
+      setGenerationPanelPosition(viewportBounds ? getFloatingPanelPosition(viewportBounds) : null)
+      if (viewportBounds) {
+        window.requestAnimationFrame(() =>
+          revealDockedGenerationPanel(editor, nextSelection.shapeId as TLShapeId, viewportBounds)
+        )
+      }
     } else {
       setImageNodeReferenceImages([])
       setGenerationPanelPosition(null)
@@ -4443,7 +4536,7 @@ export function AiCanvas() {
       String(generationPanelScaleForZoom(editor.getZoomLevel()))
     )
     const nextSelection = getSelection(editor)
-    if (nextSelection?.kind === "holder" || nextSelection?.kind === "video") {
+    if (nextSelection && hasFloatingGenerationPanel(nextSelection.kind)) {
       const shapeId = nextSelection.shapeId as TLShapeId
       const viewportBounds = getViewportShapeBounds(editor, shapeId)
       const nextPanelPosition = viewportBounds ? getFloatingPanelPosition(viewportBounds) : null
@@ -4452,7 +4545,10 @@ export function AiCanvas() {
         positionsMatch(current, nextPanelPosition) ? current : nextPanelPosition
       )
 
-      if (viewportBounds) {
+      if (
+        viewportBounds &&
+        (nextSelection.kind === "holder" || nextSelection.kind === "video")
+      ) {
         setSizeBar((current) => {
           if (!current) return current
 
@@ -4702,7 +4798,8 @@ export function AiCanvas() {
             void persistCanvasTextToWorkspace(
               batch.taskId,
               command.title,
-              command.content
+              command.content,
+              projectId
             ).catch(() => undefined)
             continue
           }
@@ -5015,7 +5112,7 @@ export function AiCanvas() {
         errors,
       }
     },
-    []
+    [projectId]
   )
 
   useEffect(() => {
@@ -5040,7 +5137,7 @@ export function AiCanvas() {
         void persistReadyCanvasWorkspace({
           capture: () => captureBrowserCanvas(editor, versionsRef.current),
           isCurrent,
-          persist: persistCanvasDocumentToWorkspace,
+          persist: (content) => persistCanvasDocumentToWorkspace(content, projectId),
           onError: () => {
             notifyCanvasWorkspacePersistenceError("save-failed")
           },
@@ -5048,7 +5145,7 @@ export function AiCanvas() {
       },
       immediate ? 0 : 700
     )
-  }, [])
+  }, [projectId])
 
   const publishCurrentMirror = useCallback(async (editor: Editor) => {
     if (bootStateRef.current !== "ready") return
@@ -5058,7 +5155,7 @@ export function AiCanvas() {
       readyEpochRef.current === epoch &&
       editorRef.current === editor
     await publishReadyCanvasMirror({
-      api: canvasBackupApiClient,
+      api: backupApi,
       capture: () => captureBrowserCanvas(editor, versionsRef.current),
       isCurrent,
       getServerRevision: () => serverRevisionRef.current,
@@ -5073,7 +5170,7 @@ export function AiCanvas() {
         setBackupStatusError(errorMessage(error, "自动备份失败"))
       },
     })
-  }, [])
+  }, [backupApi])
 
   const scheduleCurrentMirrorSave = useCallback(
     (editor: Editor, immediate = false) => {
@@ -5148,6 +5245,7 @@ export function AiCanvas() {
       editor.updateInstanceState({ isReadonly: false })
       migrateVersionLinkArrows(editor)
       migrateLegacyCanvasDataInputs(editor)
+      detachNestedCanvasNodeFrames(editor)
       syncAllGeneratedMediaToCanvasFrames(editor)
       migrateLooseImportedImages(editor)
       migrateSliceResultDisplaySizes(editor)
@@ -5314,7 +5412,7 @@ export function AiCanvas() {
       transitionBootState("hydrating")
 
       void runGuardedCanvasBoot({
-        api: canvasBackupApiClient,
+        api: backupApi,
         capture: () => captureBrowserCanvas(editor),
         isCurrent,
         onVersions: (hydratedVersions) => {
@@ -5362,7 +5460,7 @@ export function AiCanvas() {
         canvasCommandBridge.setRecoveryAvailability("pending")
       }
     },
-    [activateCanvas, transitionBootState]
+    [activateCanvas, backupApi, transitionBootState]
   )
 
   const rehydrateCanvasVersions = useCallback((canvas: CanvasDocument) => {
@@ -5418,7 +5516,7 @@ export function AiCanvas() {
     if (!captured || !comparison) throw new Error("浏览器画布快照不可用")
     setRecoveryBusyAction("use-browser")
     try {
-      const state = await canvasBackupApiClient.publish({
+      const state = await backupApi.publish({
         browser: captured.browser,
         baseRevision: comparison.serverRevision,
         acknowledgement:
@@ -5428,33 +5526,52 @@ export function AiCanvas() {
     } finally {
       setRecoveryBusyAction(null)
     }
-  }, [finishRecovery, recoveryComparison])
+  }, [backupApi, finishRecovery, recoveryComparison])
 
-  const useServerRecovery = useCallback(async () => {
+  const restoreServerCanvas = useCallback(async () => {
     const editor = editorRef.current
     if (!editor) throw new Error("画布尚未准备完成")
     setRecoveryBusyAction("use-server")
     try {
       const { state, pendingRestore: pending } =
-        await canvasBackupApiClient.getState()
+        await backupApi.getState()
       if (pending) {
         setPendingRestore(pending)
         transitionBootState("restore-pending")
         throw new Error("检测到未完成的恢复，请先继续或回滚")
       }
       if (!state) throw new Error("本机安全副本不可用")
-      const result = await loadStoredServerCanvasWithSafety({
-        api: canvasBackupApiClient,
-        serverState: state,
-        captureBrowser: () =>
-          captureBrowserCanvas(editor, versionsRef.current),
-        adapter: restoreAdapter,
-      })
+      const result = recoveryComparison?.status === "conflict" && recoveryComparison.reason === "browser-empty"
+        ? await loadStoredServerCanvasIntoEmptyBrowser({
+            api: backupApi,
+            serverState: state,
+            adapter: restoreAdapter,
+          })
+        : await loadStoredServerCanvasWithSafety({
+            api: backupApi,
+            serverState: state,
+            captureBrowser: () =>
+              captureBrowserCanvas(editor, versionsRef.current),
+            adapter: restoreAdapter,
+          })
       finishRecovery(result.revision)
     } finally {
       setRecoveryBusyAction(null)
     }
-  }, [finishRecovery, restoreAdapter, transitionBootState])
+  }, [backupApi, finishRecovery, recoveryComparison, restoreAdapter, transitionBootState])
+
+  useEffect(() => {
+    if (
+      recoveryComparison?.status !== "conflict" ||
+      recoveryComparison.reason !== "browser-empty" ||
+      recoveryBusyAction ||
+      autoServerRecoveryRevisionRef.current === `${projectId}:${recoveryComparison.serverRevision}`
+    ) return
+    autoServerRecoveryRevisionRef.current = `${projectId}:${recoveryComparison.serverRevision}`
+    void restoreServerCanvas().catch((error) => {
+      setRecoveryError(errorMessage(error, "无法自动恢复本机安全副本"))
+    })
+  }, [projectId, recoveryBusyAction, recoveryComparison, restoreServerCanvas])
 
   const runPendingRecovery = useCallback(
     async (action: "continue" | "rollback") => {
@@ -5463,14 +5580,14 @@ export function AiCanvas() {
       setRecoveryBusyAction(action)
       try {
         const restored = await resumeCanvasRestore({
-          api: canvasBackupApiClient,
+          api: backupApi,
           journalId: pending.id,
           action,
           adapter: restoreAdapter,
         })
         finishRecovery(restored.revision)
       } catch (error) {
-        const status = await canvasBackupApiClient
+        const status = await backupApi
           .getPendingRestore()
           .catch(() => pending)
         setPendingRestore(status)
@@ -5479,7 +5596,7 @@ export function AiCanvas() {
         setRecoveryBusyAction(null)
       }
     },
-    [finishRecovery, pendingRestore, restoreAdapter]
+    [backupApi, finishRecovery, pendingRestore, restoreAdapter]
   )
 
   const restoreFromBackup = useCallback<
@@ -5488,7 +5605,7 @@ export function AiCanvas() {
     transitionBootState("restore-pending")
     try {
       const restored = await executeCanvasRestore({
-        api: canvasBackupApiClient,
+        api: backupApi,
         preview,
         adapter: restoreAdapter,
         signal: options.signal,
@@ -5498,7 +5615,7 @@ export function AiCanvas() {
       const editor = editorRef.current
       if (editor) scheduleWorkspaceSave(editor, true)
     } catch (error) {
-      const { state, pendingRestore: pending } = await canvasBackupApiClient
+      const { state, pendingRestore: pending } = await backupApi
         .getState()
         .catch(() => ({ state: null, pendingRestore: null }))
       setPendingRestore(pending)
@@ -5513,6 +5630,7 @@ export function AiCanvas() {
     }
   }, [
     activateCanvas,
+    backupApi,
     finishRecovery,
     restoreAdapter,
     scheduleWorkspaceSave,
@@ -5523,27 +5641,27 @@ export function AiCanvas() {
     CanvasBackupDialogOperations["continuePending"]
   >(async (journal, options) => {
     const restored = await resumeCanvasRestore({
-      api: canvasBackupApiClient,
+      api: backupApi,
       journalId: journal.id,
       action: "continue",
       adapter: restoreAdapter,
       onProgress: options.onProgress,
     })
     finishRecovery(restored.revision)
-  }, [finishRecovery, restoreAdapter])
+  }, [backupApi, finishRecovery, restoreAdapter])
 
   const rollbackBackupRestore = useCallback<
     CanvasBackupDialogOperations["rollbackPending"]
   >(async (journal, options) => {
     const restored = await resumeCanvasRestore({
-      api: canvasBackupApiClient,
+      api: backupApi,
       journalId: journal.id,
       action: "rollback",
       adapter: restoreAdapter,
       onProgress: options.onProgress,
     })
     finishRecovery(restored.revision)
-  }, [finishRecovery, restoreAdapter])
+  }, [backupApi, finishRecovery, restoreAdapter])
 
   const createAndDownloadCurrentBackup = useCallback<
     CanvasBackupDialogOperations["createAndDownload"]
@@ -5563,7 +5681,7 @@ export function AiCanvas() {
     }
     await mirrorQueueRef.current
     return createCurrentCanvasManualBackup({
-      api: canvasBackupApiClient,
+      api: backupApi,
       capture: () => captureBrowserCanvas(editor, versionsRef.current),
       getServerRevision: () => serverRevisionRef.current,
       getAcknowledgement: () => nextPublishAcknowledgementRef.current,
@@ -5576,7 +5694,7 @@ export function AiCanvas() {
       signal,
       isCurrent,
     })
-  }, [])
+  }, [backupApi])
 
   const backupDialogOperations = useMemo(
     () =>
@@ -5584,7 +5702,7 @@ export function AiCanvas() {
       // read later inside user-triggered operations, never during render.
       // eslint-disable-next-line react-hooks/refs
       createCanvasBackupDialogOperations({
-        api: canvasBackupApiClient,
+        api: backupApi,
         createAndDownload: createAndDownloadCurrentBackup,
         restore: restoreFromBackup,
         continuePending: continueBackupRestore,
@@ -5592,6 +5710,7 @@ export function AiCanvas() {
       }),
     [
       continueBackupRestore,
+      backupApi,
       createAndDownloadCurrentBackup,
       restoreFromBackup,
       rollbackBackupRestore,
@@ -5648,6 +5767,15 @@ export function AiCanvas() {
     })
   }, [syncSelection])
 
+  /**
+   * Marking is drawing on the result, so the chip just hands the user the draw
+   * tool rather than opening a mode of its own; the annotation pipeline already
+   * picks up whatever they draw over a node.
+   */
+  const startAnnotationTool = useCallback(() => {
+    editorRef.current?.setCurrentTool("draw")
+  }, [])
+
   const handleCanvasPointerCancelCapture = useCallback(() => {
     directCanvasNodePointerRef.current = null
   }, [])
@@ -5664,21 +5792,14 @@ export function AiCanvas() {
       viewportPoint: { x: number; y: number }
       pagePoint?: { x: number; y: number }
     }) => {
-      const position = typeof window === "undefined"
-        ? viewportPoint
-        : clampAddNodeMenuPosition({
-            x: viewportPoint.x,
-            y: viewportPoint.y,
-            menuWidth: 190,
-            menuHeight: 220,
-            viewportWidth: window.innerWidth,
-            viewportHeight: window.innerHeight,
-            margin: 8,
-          })
+      // The drop point is stored raw: the menu itself measures its rendered box
+      // and clamps against the viewport, so a guessed size here would only be a
+      // second, less accurate opinion about where the menu fits.
       setNodeConnectorMenu({
-        x: position.x,
-        y: position.y,
+        x: viewportPoint.x,
+        y: viewportPoint.y,
         sourceShapeId,
+        sourceKind: getCanvasDataNodeKind(editorRef.current?.getShape(sourceShapeId)),
         side,
         pagePoint,
       })
@@ -5686,10 +5807,11 @@ export function AiCanvas() {
     []
   )
 
-  const createNodeFromConnector = useCallback((targetKind: "text" | "image" | "video" | "script") => {
+  const createNodeFromConnector = useCallback((itemId: ConnectorMenuItemId) => {
     const editor = editorRef.current
     const menu = nodeConnectorMenu
-    if (!editor || !menu) return
+    const targetKind = connectorMenuTargetKind(itemId)
+    if (!editor || !menu || !targetKind) return
 
     const sourceBounds = editor.getShapePageBounds(menu.sourceShapeId)
     if (!sourceBounds) return
@@ -5794,11 +5916,15 @@ export function AiCanvas() {
     }
 
     editor.select(nodeId)
+    // The new node is what the user just asked for, so its composer has to open
+    // on it. Selecting alone does not do that: the panels read the React
+    // selection, which only the explicit sync refreshes.
+    syncSelection(editor)
     setDataNodeLinks(getCanvasDataNodeLinks(editor))
     setCanvasDataNodes(getCanvasDataNodeOverlays(editor))
     window.requestAnimationFrame(() => setDataNodeLinks(getCanvasDataNodeLinks(editor)))
     setNodeConnectorMenu(null)
-  }, [nodeConnectorMenu])
+  }, [nodeConnectorMenu, syncSelection])
 
   const startNodeConnector = useCallback(
     (
@@ -6597,6 +6723,118 @@ export function AiCanvas() {
       meta: { ...shapeMeta(shape), prompt: value },
     })
   }, [selection])
+
+  /**
+   * The composer's own prompt lives beside the node's content, not in place of
+   * it: the node body holds the generated text, and re-opening the node has to
+   * bring back the instruction that produced it.
+   */
+  const updateSelectedTextPrompt = useCallback((value: string) => {
+    setTextPrompt(value)
+    const editor = editorRef.current
+    if (!editor || selection?.kind !== "text") return
+    const shape = editor.getShape(selection.shapeId as TLShapeId)
+    if (!shape) return
+    editor.updateShape({
+      id: shape.id,
+      type: shape.type,
+      meta: {
+        ...shapeMeta(shape),
+        composerPrompt: value,
+        composerPromptPending: Boolean(value.trim()),
+      },
+    })
+  }, [selection])
+
+  const updateSelectedTextModel = useCallback((modelId: string) => {
+    const normalized = modelId.trim()
+    if (!normalized) return
+    setTextModel(normalized)
+    const editor = editorRef.current
+    if (!editor || selection?.kind !== "text") return
+    const shape = editor.getShape(selection.shapeId as TLShapeId)
+    if (!shape) return
+    editor.markHistoryStoppingPoint("change-text-node-model")
+    editor.updateShape({
+      id: shape.id,
+      type: shape.type,
+      meta: withNodeModelId(shapeMeta(shape), normalized),
+    })
+  }, [selection])
+
+  const generateTextNodeContent = useCallback(async () => {
+    const editor = editorRef.current
+    if (!editor || selection?.kind !== "text" || textStatus === "generating") return
+    const textShapeId = selection.shapeId as TLShapeId
+    const textShape = editor.getShape(textShapeId)
+    if (!textShape) return
+    const currentContent = getStringMetaValue(shapeMeta(textShape), "content") ?? ""
+    const upstreamText = getCanvasDataTextInputs(editor, textShapeId).flatMap((input) =>
+      input.value ? [input.value] : []
+    )
+    if (!textPrompt.trim() && upstreamText.length === 0) {
+      setTextStatus("error")
+      setTextStatusDetail("请先写下你想生成的内容")
+      return
+    }
+    const config = readApiConfigFromSession()
+    const selectedModel = textModel.trim() || config.textModel.trim()
+    const inferenceReadyModels = listCatalogModels(readModelCatalogFromSession(), {
+      connectionId: config.textConnectionId || undefined,
+      baseUrl: config.textBaseUrl,
+      modality: "text",
+      onlyAvailable: true,
+    })
+    if (!selectedModel || !inferenceReadyModels.includes(selectedModel)) {
+      setTextStatus("error")
+      setTextStatusDetail("当前文字模型尚未通过真实推理检测，请先到 API 配置中检测模型")
+      return
+    }
+
+    setTextStatus("generating")
+    setTextStatusDetail("正在生成文本…")
+    try {
+      const iterationContext = buildTextIterationContext({ currentContent, upstreamText })
+      const response = await fetch("/api/text/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: selectedModel,
+          prompt: textPrompt,
+          ...(iterationContext.length > 0 ? { upstreamText: iterationContext } : {}),
+        }),
+      })
+      const payload = (await response.json().catch(() => null)) as
+        | { content?: string; error?: string }
+        | null
+      if (!response.ok || !payload?.content) {
+        throw new Error(payload?.error ?? "文本生成失败")
+      }
+
+      const shape = editor.getShape(textShapeId)
+      if (!shape) return
+      editor.markHistoryStoppingPoint("generate-text-node-content")
+      editor.updateShape({
+        id: shape.id,
+        type: shape.type,
+        meta: completeTextIterationMeta(shapeMeta(shape), {
+          content: payload.content,
+          updatedAt: new Date().toISOString(),
+        }),
+      })
+      // Downstream nodes go stale on their own: the graph sync watches node
+      // revisions, and the content change bumps this node's.
+      setDataNodeLinks(getCanvasDataNodeLinks(editor))
+      setCanvasDataNodes(getCanvasDataNodeOverlays(editor))
+      setSelectedTextContent(payload.content)
+      setTextPrompt("")
+      setTextStatus("idle")
+      setTextStatusDetail("")
+    } catch (error) {
+      setTextStatus("error")
+      setTextStatusDetail(error instanceof Error ? error.message : "文本生成失败")
+    }
+  }, [selection, textModel, textPrompt, textStatus])
 
   const fillHolder = useCallback(async (options: { rethrow?: boolean } = {}) => {
     const editor = editorRef.current
@@ -7978,6 +8216,7 @@ export function AiCanvas() {
 
   const imageModelChoices = buildNodeModelChoices({
     catalogModels: listCatalogModels(modelCatalog, {
+      connectionId: runtimeApiConfig.imageConnectionId || undefined,
       baseUrl: runtimeApiConfig.baseUrl,
       modality: "image",
     }),
@@ -7986,11 +8225,23 @@ export function AiCanvas() {
   })
   const videoModelChoices = buildNodeModelChoices({
     catalogModels: listCatalogModels(modelCatalog, {
+      connectionId: runtimeApiConfig.videoConnectionId || undefined,
       baseUrl: runtimeApiConfig.videoBaseUrl,
       modality: "video",
     }),
     currentModel: videoModel,
     fallbackModel: runtimeApiConfig.videoModel,
+  })
+  const availableTextModels = listCatalogModels(modelCatalog, {
+      connectionId: runtimeApiConfig.textConnectionId || undefined,
+      baseUrl: runtimeApiConfig.textBaseUrl,
+      modality: "text",
+      onlyAvailable: true,
+    })
+  const textModelChoices = buildNodeModelChoices({
+    catalogModels: availableTextModels,
+    currentModel: availableTextModels.includes(textModel) ? textModel : "",
+    fallbackModel: availableTextModels.includes(runtimeApiConfig.textModel) ? runtimeApiConfig.textModel : "",
   })
   // Derived rather than stored: the reference set and the chosen model both
   // change while a node stays selected, and a stored warning would describe
@@ -8008,6 +8259,7 @@ export function AiCanvas() {
   const selectedDataNodeHasTextInput = selectedDataNodeHasUsableText
 
   return (
+    <CanvasProjectProvider value={{ projectId, persistenceKey }}>
     <div className="flex h-screen min-h-0 overflow-hidden">
     <main className="canvas-app-shell">
       <div
@@ -8040,7 +8292,7 @@ export function AiCanvas() {
           }}
         >
           <Tldraw
-            persistenceKey={CANVAS_PERSISTENCE_KEY}
+            persistenceKey={persistenceKey}
             assetUrls={TLDRAW_ASSET_URLS}
             components={TLDRAW_COMPONENTS}
             overlayUtils={TLDRAW_OVERLAY_UTILS}
@@ -8170,7 +8422,7 @@ export function AiCanvas() {
         pendingRestore={pendingRestore}
         busyAction={recoveryBusyAction}
         onUseBrowser={useBrowserRecovery}
-        onUseServer={useServerRecovery}
+        onUseServer={restoreServerCanvas}
         onContinueRestore={() => runPendingRecovery("continue")}
         onRollbackRestore={() => runPendingRecovery("rollback")}
       />
@@ -8344,30 +8596,14 @@ export function AiCanvas() {
         </svg>
       )}
       {nodeConnectorMenu && (
-        <div
-          ref={nodeConnectorMenuRef}
-          className="node-connector-menu"
-          style={{ left: nodeConnectorMenu.x, top: nodeConnectorMenu.y }}
-          onPointerDown={(event) => event.stopPropagation()}
+        <CanvasConnectorMenu
+          x={nodeConnectorMenu.x}
+          y={nodeConnectorMenu.y}
+          sourceKind={nodeConnectorMenu.sourceKind}
+          menuRef={nodeConnectorMenuRef}
+          onSelect={createNodeFromConnector}
           onKeyDown={handleNodeConnectorMenuKeyDown}
-          role="menu"
-          aria-label="引用节点生成菜单"
-        >
-          <p className="node-connector-menu__label">引用该节点生成</p>
-          <Button type="button" variant="ghost" role="menuitem" onClick={() => createNodeFromConnector("text")}>
-            <span>文本</span>
-          </Button>
-          <Button type="button" variant="ghost" role="menuitem" onClick={() => createNodeFromConnector("image")}>
-            <span>图片</span>
-          </Button>
-          <Button type="button" variant="ghost" role="menuitem" onClick={() => createNodeFromConnector("video")}>
-            <Video className="size-4" />
-            <span>视频</span>
-          </Button>
-          <Button type="button" variant="ghost" role="menuitem" onClick={() => createNodeFromConnector("script")}>
-            <span>脚本</span>
-          </Button>
-        </div>
+        />
       )}
       {nodeInputMenu && (
         <div
@@ -8522,6 +8758,9 @@ export function AiCanvas() {
           statusDetail={statusDetail}
           referenceImages={referenceImages}
           lockedReferenceImages={imageNodeReferenceImages}
+          linkedTextSources={selectedTextSources}
+          hasResult={selectedHolderHasImage}
+          onAnnotate={startAnnotationTool}
           hasResolvedPrompt={selectedDataNodeHasTextInput}
           dataState={selectedDataNodeState}
           pendingReferenceCount={pendingReferenceCount}
@@ -8536,6 +8775,23 @@ export function AiCanvas() {
           onFill={fillHolder}
         />
       )}
+      {selection?.kind === "text" && generationPanelPosition && (
+        <TextNodeComposer
+          x={generationPanelPosition.x}
+          y={generationPanelPosition.y}
+          width={generationPanelPosition.width}
+          prompt={textPrompt}
+          status={textStatus}
+          statusDetail={textStatusDetail}
+          modelId={textModel}
+          availableModels={textModelChoices}
+          currentContent={selectedTextContent}
+          linkedTextSources={selectedTextSources}
+          onPromptChange={updateSelectedTextPrompt}
+          onModelChange={updateSelectedTextModel}
+          onGenerate={() => void generateTextNodeContent()}
+        />
+      )}
       {selection?.kind === "video" && generationPanelPosition && (
         <GenerationPanel
           mode="video"
@@ -8548,6 +8804,7 @@ export function AiCanvas() {
           statusDetail={statusDetail}
           referenceImages={videoUploadedReferences}
           lockedReferenceImages={videoReferenceImages}
+          linkedTextSources={selectedTextSources}
           hasResolvedPrompt={selectedDataNodeHasTextInput}
           dataState={selectedDataNodeState}
           pendingReferenceCount={pendingReferenceCount}
@@ -8582,6 +8839,7 @@ export function AiCanvas() {
       )}
       {CANVAS_AGENT_ENABLED && bootState === "ready" && (
         <CanvasAgentShell
+          projectId={projectId}
           open={isCanvasAgentOpen}
           storyboardRequestKey={storyboardRequestKey}
           selectionKey={agentSelectionContextKey}
@@ -8619,5 +8877,6 @@ export function AiCanvas() {
         />
       )}
     </div>
+    </CanvasProjectProvider>
   )
 }

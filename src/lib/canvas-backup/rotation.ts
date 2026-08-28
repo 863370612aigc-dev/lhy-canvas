@@ -2,7 +2,8 @@ import { createHash } from "node:crypto"
 import { lstat, readFile, readdir, rm, statfs } from "node:fs/promises"
 import { join } from "node:path"
 
-import { assertSafeUserDataPath, inspectUserDataArea } from "../canvas/user-data-root"
+import { assertSafeUserDataPath } from "../canvas/user-data-root"
+import { inspectCanvasBackupArea } from "./project-scope"
 import { inspectCanvasBackup } from "./archive"
 import type { BackupReason } from "./schema"
 import {
@@ -33,7 +34,7 @@ export async function getBackupStoreUsage(
   }
   let backupRoot: string
   try {
-    backupRoot = await inspectUserDataArea("backup", options)
+    backupRoot = await inspectCanvasBackupArea("backup", options)
   } catch (error) {
     if (isMissing(error)) return { bytes: 0, files: 0, byReason }
     throw error
@@ -153,7 +154,7 @@ export async function assertBackupWriteCapacity(
 
   let available: number
   try {
-    const root = await inspectUserDataArea("backup", options)
+    const root = await inspectCanvasBackupArea("backup", options)
     available = options.getFreeBytes
       ? await options.getFreeBytes(root)
       : await availableBytes(root)

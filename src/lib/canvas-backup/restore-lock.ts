@@ -4,10 +4,9 @@ import { join } from "node:path"
 
 import {
   assertSafeUserDataPath,
-  ensureUserDataArea,
   fsyncDirectory,
-  inspectUserDataArea,
 } from "../canvas/user-data-root"
+import { ensureCanvasBackupArea, inspectCanvasBackupArea } from "./project-scope"
 import { isPlainObject, stableStringify } from "./schema"
 import { isMissing, storeNow } from "./store"
 import {
@@ -26,7 +25,7 @@ export async function acquireRestoreLock(
   options: RestoreServiceOptions
 ) {
   if (!SAFE_ID.test(journal.id)) throw invalidLock()
-  const root = await ensureUserDataArea("journal", options)
+  const root = await ensureCanvasBackupArea("journal", options)
   const path = join(root, LOCK_FILE)
   await assertSafeUserDataPath(path, options)
   let handle
@@ -60,7 +59,7 @@ export async function readRestoreLockJournal(
   options: RestoreServiceOptions
 ): Promise<unknown | null> {
   try {
-    const root = await inspectUserDataArea("journal", options)
+    const root = await inspectCanvasBackupArea("journal", options)
     const path = join(root, LOCK_FILE)
     await assertSafeUserDataPath(path, options)
     const raw: unknown = JSON.parse(await readFile(path, "utf8"))
@@ -86,7 +85,7 @@ export async function releaseRestoreLock(
 ) {
   let root: string
   try {
-    root = await inspectUserDataArea("journal", options)
+    root = await inspectCanvasBackupArea("journal", options)
   } catch (error) {
     if (isMissing(error)) return
     throw error

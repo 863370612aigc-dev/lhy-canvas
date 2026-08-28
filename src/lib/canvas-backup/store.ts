@@ -4,14 +4,13 @@ import { link, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises"
 import { basename, join } from "node:path"
 
 import type { CanvasAssetStorageOptions } from "../canvas/asset-storage"
+import { assertSafeUserDataPath, fsyncDirectory, resolveUserDataRoot } from "../canvas/user-data-root"
 import {
-  assertSafeUserDataPath,
-  ensureUserDataArea,
-  fsyncDirectory,
-  getUserDataAreaPath,
-  inspectUserDataArea,
-  resolveUserDataRoot,
-} from "../canvas/user-data-root"
+  canvasBackupAreaPath,
+  ensureCanvasBackupArea,
+  inspectCanvasBackupArea,
+  type CanvasProjectScopeOptions,
+} from "./project-scope"
 import type { ResolvedLocalAsset } from "./archive"
 import type { BackupReason } from "./schema"
 
@@ -20,7 +19,7 @@ export const DEFAULT_BACKUP_STORE_CAPACITY_BYTES = 5 * 1024 * 1024 * 1024
 export const DEFAULT_AUTOMATIC_BACKUP_INTERVAL_MS = 10 * 60 * 1_000
 export const DEFAULT_AUTOMATIC_BACKUP_RETENTION = 5
 
-export type CanvasBackupStoreOptions = CanvasAssetStorageOptions & {
+export type CanvasBackupStoreOptions = CanvasAssetStorageOptions & CanvasProjectScopeOptions & {
   readonly appVersion?: string
   readonly now?: () => Date
   readonly randomUUID?: () => string
@@ -104,7 +103,7 @@ export function validateBackupId(backupId: string) {
 }
 
 export function currentStateFilePath(options: CanvasBackupStoreOptions = {}) {
-  return join(getUserDataAreaPath("current", options), "state.json")
+  return join(canvasBackupAreaPath("current", options), "state.json")
 }
 
 export function backupArchivePath(
@@ -112,7 +111,7 @@ export function backupArchivePath(
   backupId: string,
   options: CanvasBackupStoreOptions = {}
 ) {
-  return join(getUserDataAreaPath("backup", options), reason, `${validateBackupId(backupId)}.zip`)
+  return join(canvasBackupAreaPath("backup", options), reason, `${validateBackupId(backupId)}.zip`)
 }
 
 export async function ensureBackupReasonDirectory(
@@ -120,7 +119,7 @@ export async function ensureBackupReasonDirectory(
   options: CanvasBackupStoreOptions = {}
 ) {
   assertBackupReason(reason)
-  const backupRoot = await ensureUserDataArea("backup", options)
+  const backupRoot = await ensureCanvasBackupArea("backup", options)
   const directory = join(backupRoot, reason)
   await assertSafeUserDataPath(directory, options)
   await mkdir(directory, { recursive: true })
@@ -222,12 +221,12 @@ export async function cleanupStoreTemporaryFiles(
 ) {
   const directories: string[] = []
   try {
-    directories.push(await inspectUserDataArea("current", options))
+    directories.push(await inspectCanvasBackupArea("current", options))
   } catch (error) {
     if (!isMissing(error)) throw error
   }
   try {
-    const backupRoot = await inspectUserDataArea("backup", options)
+    const backupRoot = await inspectCanvasBackupArea("backup", options)
     directories.push(...BACKUP_REASONS.map((reason) => join(backupRoot, reason)))
   } catch (error) {
     if (!isMissing(error)) throw error

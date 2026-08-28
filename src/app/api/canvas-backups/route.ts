@@ -32,27 +32,26 @@ const listQuerySchema = z
   .strict()
 
 export async function GET(request: Request) {
-  return canvasBackupRoute(async () => {
+  return canvasBackupRoute(request, async (options) => {
     const query = parseStrictQuery(request, listQuerySchema)
-    const backups = await listStoredCanvasBackups({ verify: query.verify !== "false" })
+    const backups = await listStoredCanvasBackups({ verify: query.verify !== "false" }, options)
     return jsonResponse({ backups })
   })
 }
 
 export async function POST(request: Request) {
-  return canvasBackupRoute(async () => {
+  return canvasBackupRoute(request, async (options) => {
     const input = createSchema.parse(
       await readJsonRequest(request, MAX_SMALL_JSON_REQUEST_BYTES)
     )
-    if (await readPendingCanvasRestore()) {
+    if (await readPendingCanvasRestore(options)) {
       throw new RestoreServiceError(
         "restore-locked",
         "Backup creation is blocked while restore is pending",
         423
       )
     }
-    const result = await createStoredCanvasBackup(input)
+    const result = await createStoredCanvasBackup(input, options)
     return jsonResponse({ result }, result.outcome === "created" ? 201 : 200)
   })
 }
-
