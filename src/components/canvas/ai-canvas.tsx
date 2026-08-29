@@ -181,6 +181,7 @@ import {
   hasUsableCanvasTextPrompt,
   resolveGenerationGate,
 } from "@/lib/canvas/generation-readiness"
+import { resolveVideoGenerationParameters } from "@/lib/canvas/video-generation-parameters"
 import {
   GenerationRequestError,
   classifyThrownGenerationFailure,
@@ -7997,30 +7998,24 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       setToastMessage(videoGate.message)
       return
     }
-    const activeDurationSeconds =
-      isResumableTask && typeof currentMeta.durationSeconds === "number"
-        ? currentMeta.durationSeconds
-        : videoDurationSeconds
-    const activeResolution =
-      isResumableTask &&
-      (currentMeta.resolution === "480p" ||
-        currentMeta.resolution === "720p" ||
-        currentMeta.resolution === "1080p" ||
-        currentMeta.resolution === "4K")
-        ? (currentMeta.resolution as VideoResolution)
-        : videoResolution
-    const activePrompt =
-      isResumableTask && typeof currentMeta.resolvedPrompt === "string"
-        ? currentMeta.resolvedPrompt
-        : isResumableTask && typeof currentMeta.prompt === "string"
-          ? currentMeta.prompt
-        : resolveCanvasPromptTransfer(
-            videoPrompt,
-            getCanvasDataTextInputs(editor, videoShape.id)
-          ).prompt
-    const activeModel = isResumableTask
-      ? resolveNodeModelId(currentMeta, videoModel)
-      : videoModel
+    const {
+      prompt: activePrompt,
+      modelId: activeModel,
+      durationSeconds: activeDurationSeconds,
+      resolution: activeResolution,
+    } = resolveVideoGenerationParameters({
+      isResumableTask,
+      meta: currentMeta,
+      fallback: {
+        prompt: resolveCanvasPromptTransfer(
+          videoPrompt,
+          getCanvasDataTextInputs(editor, videoShape.id)
+        ).prompt,
+        modelId: videoModel,
+        durationSeconds: videoDurationSeconds,
+        resolution: videoResolution,
+      },
+    })
     const nextMeta = {
       ...currentMeta,
       status: "generating-video",
