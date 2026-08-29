@@ -17,7 +17,7 @@
 - 创建：`src/lib/canvas/node-containment.test.ts`
 - 修改：`src/components/canvas/ai-canvas.tsx:638-1042,5186-5200`
 
-- [ ] **步骤 1：编写失败的规则测试**
+- [x] **步骤 1：编写失败的规则测试**
 
 ```ts
 expect(canvasNodeChildAcceptance({ kind: "text-node" }, "image")).toBe(false)
@@ -26,12 +26,12 @@ expect(canvasNodeChildAcceptance({ kind: "image-holder" }, "frame")).toBe(false)
 expect(findNestedCanvasNodeFrameIds(shapes)).toEqual(["shape:child"])
 ```
 
-- [ ] **步骤 2：运行测试验证失败**
+- [x] **步骤 2：运行测试验证失败**
 
 运行：`pnpm exec vitest run src/lib/canvas/node-containment.test.ts`
 预期：FAIL，模块或导出尚不存在。
 
-- [ ] **步骤 3：实现最小规则与迁移接线**
+- [x] **步骤 3：实现最小规则与迁移接线**
 
 ```ts
 override canReceiveNewChildrenOfType(shape: TLFrameShape, type: TLShape["type"]) {
@@ -42,7 +42,7 @@ override canReceiveNewChildrenOfType(shape: TLFrameShape, type: TLShape["type"])
 
 画布激活时以 `{ history: "ignore" }` 运行 `reparentShapes`，只处理嵌套在另一个业务 Frame 下的业务 Frame。
 
-- [ ] **步骤 4：运行规则测试验证通过**
+- [x] **步骤 4：运行规则测试验证通过**
 
 运行：`pnpm exec vitest run src/lib/canvas/node-containment.test.ts`
 预期：PASS。
@@ -54,7 +54,7 @@ override canReceiveNewChildrenOfType(shape: TLFrameShape, type: TLShape["type"])
 - 修改：`src/lib/canvas/floating-panel.test.ts`
 - 修改：`src/components/canvas/ai-canvas.tsx:4486-4525`
 
-- [ ] **步骤 1：编写失败的选择类型测试**
+- [x] **步骤 1：编写失败的选择类型测试**
 
 ```ts
 expect(hasFloatingGenerationPanel("text")).toBe(true)
@@ -63,12 +63,12 @@ expect(hasFloatingGenerationPanel("video")).toBe(true)
 expect(hasFloatingGenerationPanel("image")).toBe(false)
 ```
 
-- [ ] **步骤 2：运行测试验证失败**
+- [x] **步骤 2：运行测试验证失败**
 
 运行：`pnpm exec vitest run src/lib/canvas/floating-panel.test.ts`
 预期：FAIL，导出尚不存在。
 
-- [ ] **步骤 3：实现最小选择规则并接入视口同步**
+- [x] **步骤 3：实现最小选择规则并接入视口同步**
 
 ```ts
 export function hasFloatingGenerationPanel(kind?: string) {
@@ -78,7 +78,7 @@ export function hasFloatingGenerationPanel(kind?: string) {
 
 `syncViewportUi` 使用该函数更新发送栏位置；尺寸栏更新继续限制为 `holder` 和 `video`。
 
-- [ ] **步骤 4：运行发送栏测试验证通过**
+- [x] **步骤 4：运行发送栏测试验证通过**
 
 运行：`pnpm exec vitest run src/lib/canvas/floating-panel.test.ts`
 预期：PASS。
@@ -90,12 +90,12 @@ export function hasFloatingGenerationPanel(kind?: string) {
 - 验证：`src/lib/canvas/node-containment.ts`
 - 验证：`src/lib/canvas/floating-panel.ts`
 
-- [ ] **步骤 1：运行受影响测试**
+- [x] **步骤 1：运行受影响测试**
 
 运行：`pnpm exec vitest run src/lib/canvas/node-containment.test.ts src/lib/canvas/floating-panel.test.ts src/components/canvas/text-node-composer.test.tsx`
 预期：全部 PASS。
 
-- [ ] **步骤 2：运行静态与完整门禁**
+- [x] **步骤 2：运行静态与完整门禁**
 
 运行：`pnpm exec tsc --noEmit`、`pnpm exec eslint src/components/canvas/ai-canvas.tsx src/lib/canvas/node-containment.ts src/lib/canvas/node-containment.test.ts src/lib/canvas/floating-panel.ts src/lib/canvas/floating-panel.test.ts`、`pnpm test`、`pnpm build`。
 预期：退出码全部为 0。

@@ -96,7 +96,8 @@ export function resolveModelCapabilities(
   const normalized = normalize(modelId)
   const entry = CATALOG.find((candidate) => candidate.match.test(normalized))
   if (entry) {
-    const { match: _match, ...record } = entry
+    const { match, ...record } = entry
+    void match
     return { ...record, source: "catalog" }
   }
 

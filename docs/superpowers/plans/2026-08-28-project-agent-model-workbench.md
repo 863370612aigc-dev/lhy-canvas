@@ -22,42 +22,42 @@
 
 ### 任务 1：安全自动恢复策略
 
-- [ ] 在 `current-state.test.ts` 写失败测试：browser-new 返回自动发布动作；browser-empty 返回自动恢复动作；revision-mismatch 仍为阻塞冲突。
-- [ ] 运行 `pnpm test -- src/lib/canvas-backup/current-state.test.ts`，确认失败原因是自动动作尚未实现。
-- [ ] 在 `current-state.ts` 和启动客户端中实现最小自动动作，并保持 CAS/revision 校验。
-- [ ] 运行同一测试确认通过，再运行 `canvas-recovery-gate.test.tsx`。
+- [x] 在 `current-state.test.ts` 写失败测试：browser-new 返回自动发布动作；browser-empty 返回自动恢复动作；revision-mismatch 仍为阻塞冲突。
+- [x] 运行 `pnpm test -- src/lib/canvas-backup/current-state.test.ts`，确认失败原因是自动动作尚未实现。
+- [x] 在 `current-state.ts` 和启动客户端中实现最小自动动作，并保持 CAS/revision 校验。
+- [x] 运行同一测试确认通过，再运行 `canvas-recovery-gate.test.tsx`。
 
 ### 任务 2：Agent 项目隔离
 
-- [ ] 在 `task-store.test.ts`、API route 测试和 `use-agent-tasks.test.ts` 写失败测试：列表、创建、运行历史都按 `projectId` 隔离。
-- [ ] 运行聚焦测试确认旧代码泄露其他项目任务。
-- [ ] 将 `projectId` 加入任务 schema、创建输入、存储筛选、API 查询和前端 Hook；sessionStorage key 改为项目级。
-- [ ] 运行聚焦测试确认新项目为空、旧项目历史可恢复。
+- [x] 在 `task-store.test.ts`、API route 测试和 `use-agent-tasks.test.ts` 写失败测试：列表、创建、运行历史都按 `projectId` 隔离。
+- [x] 运行聚焦测试确认旧代码泄露其他项目任务。
+- [x] 将 `projectId` 加入任务 schema、创建输入、存储筛选、API 查询和前端 Hook；sessionStorage key 改为项目级。
+- [x] 运行聚焦测试确认新项目为空、旧项目历史可恢复。
 
 ### 任务 3：项目与画布菜单分层
 
-- [ ] 在 `canvas-project-header.test.tsx` 写失败测试：项目入口只含项目操作，画布入口只含画布操作。
-- [ ] 运行测试确认当前单菜单结构失败。
-- [ ] 实现两个独立菜单及关闭/焦点行为，并保持重命名、页面切换和新增页面逻辑。
-- [ ] 运行组件测试确认通过。
+- [x] 在 `canvas-project-header.test.tsx` 写失败测试：项目入口只含项目操作，画布入口只含画布操作。
+- [x] 运行测试确认当前单菜单结构失败。
+- [x] 实现两个独立菜单及关闭/焦点行为，并保持重命名、页面切换和新增页面逻辑。
+- [x] 运行组件测试确认通过。
 
 ### 任务 4：连接绑定的模型目录
 
-- [ ] 在 `model-catalog.test.ts` 写失败测试：同 Base URL 不同连接不串目录；旧条目可迁移；只有当前连接确认的文本模型进入 Agent 列表。
-- [ ] 在 `canvas-toolbar.test.tsx` 写失败测试：文案为“分类已确认”，新建连接不等于新增模型，拉取成功显示“连接已验证”。
-- [ ] 增加连接归属字段和兼容解析；更新发现、确认、筛选和状态文案。
-- [ ] 运行模型目录、工具栏、API 模型路由聚焦测试。
+- [x] 在 `model-catalog.test.ts` 写失败测试：同 Base URL 不同连接不串目录；旧条目可迁移；只有当前连接确认的文本模型进入 Agent 列表。
+- [x] 在 `canvas-toolbar.test.tsx` 写失败测试：文案为“分类已确认”，新建连接不等于新增模型，拉取成功显示“连接已验证”。
+- [x] 增加连接归属字段和兼容解析；更新发现、确认、筛选和状态文案。
+- [x] 运行模型目录、工具栏、API 模型路由聚焦测试。
 
 ### 任务 5：单行模型列表
 
-- [ ] 在 `dark-select.test.tsx`、`dark-select-style.test.ts` 写失败测试：选项有单行模型 ID、右侧描述和完整值 title。
-- [ ] 更新 DarkSelect 结构和 CSS，使模型项 34–36px、单行省略、窄屏限宽。
-- [ ] 运行 DarkSelect、文本节点和生成面板测试。
+- [x] 在 `dark-select.test.tsx`、`dark-select-style.test.ts` 写失败测试：选项有单行模型 ID、右侧描述和完整值 title。
+- [x] 更新 DarkSelect 结构和 CSS，使模型项 34–36px、单行省略、窄屏限宽。
+- [x] 运行 DarkSelect、文本节点和生成面板测试。
 
 ### 任务 6：集成验收
 
-- [ ] 运行全部受影响测试。
-- [ ] 运行 `pnpm test`、`pnpm lint`、`pnpm build`。
+- [x] 运行全部受影响测试。
+- [x] 运行 `pnpm test`、`pnpm lint`、`pnpm build`。
 - [ ] 在桌面和 375px 窄屏验证六项用户场景，记录真实缺口，不以构建通过代替产品行为。
 
 ## 工作区约束

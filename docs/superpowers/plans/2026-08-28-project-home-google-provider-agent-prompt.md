@@ -43,7 +43,7 @@
 - 修改：`src/components/canvas/canvas-project-header.tsx`
 - 修改：`src/components/canvas/tldraw-project-menu.tsx`
 
-- [ ] **步骤 1：编写失败测试**
+- [x] **步骤 1：编写失败测试**
 
 测试必须先断言：空注册表会返回固定 legacy 记录；新项目得到不同的 `asui-ai-image-canvas-v2:<uuid>`；非法 ID 被拒绝；主页显示创建入口和项目卡；画布页把项目 ID 与 persistence key 传给 `AiCanvas`。
 
@@ -56,13 +56,13 @@ expect(createProject("项目 A", options).persistenceKey).not.toBe(
 )
 ```
 
-- [ ] **步骤 2：运行红灯测试**
+- [x] **步骤 2：运行红灯测试**
 
 运行：`pnpm test -- src/lib/server/project-registry.test.ts src/app/api/projects/route.test.ts src/components/projects/project-home.test.tsx`
 
 预期：FAIL，缺少项目注册表、API 或主页组件。
 
-- [ ] **步骤 3：实现最小项目模型和 UI**
+- [x] **步骤 3：实现最小项目模型和 UI**
 
 共享约定：
 
@@ -77,7 +77,7 @@ export function projectPersistenceKey(id: string) {
 
 索引只写 `{id,name,createdAt,updatedAt,persistenceKey,legacy}`，采用临时文件加 rename。`AiCanvas` 改为接收必填 `projectId` 和 `persistenceKey`。项目菜单使用 Next Router 返回 `/`，并将重命名 PATCH 到当前项目。
 
-- [ ] **步骤 4：运行绿灯测试**
+- [x] **步骤 4：运行绿灯测试**
 
 运行：`pnpm test -- src/lib/server/project-registry.test.ts src/app/api/projects/route.test.ts src/components/projects/project-home.test.tsx src/components/canvas/canvas-toolbar.test.tsx`
 
@@ -103,7 +103,7 @@ export function projectPersistenceKey(id: string) {
 - 测试：`src/app/api/canvas-backups/route.test.ts`
 - 测试：`src/lib/canvas/backup-client.test.ts`
 
-- [ ] **步骤 1：编写失败测试**
+- [x] **步骤 1：编写失败测试**
 
 验证两个 projectId 的当前状态、备份列表、journal 和 staging 路径不同，而共享 `canvas-assets` 路径不变。验证 legacy 不带 Header 时仍使用旧路径；非法 Header 返回 400。
 
@@ -114,13 +114,13 @@ expect(canvasBackupAreaPath("asset", { dataRoot, projectId: projectA }))
   .toBe(canvasBackupAreaPath("asset", { dataRoot, projectId: projectB }))
 ```
 
-- [ ] **步骤 2：运行红灯测试**
+- [x] **步骤 2：运行红灯测试**
 
 运行：`pnpm test -- src/lib/canvas-backup/store.test.ts src/app/api/canvas-backups/route.test.ts src/lib/canvas/backup-client.test.ts`
 
 预期：FAIL，当前 API 和路径不认识 `projectId`。
 
-- [ ] **步骤 3：实现项目作用域**
+- [x] **步骤 3：实现项目作用域**
 
 为 `CanvasBackupStoreOptions` 增加 `projectId?: string`。新增统一路径函数：legacy 继续旧位置；新项目把 current/backup/journal/staging 放入 `projects/<projectId>`；asset 保持全局。`createCanvasBackupApiClient({ projectId })` 给每个请求附加 `x-lhy-canvas-project`，服务端在 `_shared.ts` 校验并传给全部备份/恢复函数。
 
@@ -131,7 +131,7 @@ const scope = projectId === "legacy" ? [] : ["projects", projectId]
 return writeCanvasWorkspaceFileOutcome(scope, "canvas.tldr", content)
 ```
 
-- [ ] **步骤 4：运行绿灯测试**
+- [x] **步骤 4：运行绿灯测试**
 
 运行：`pnpm test -- src/lib/canvas-backup src/app/api/canvas-backups src/lib/canvas/backup-client.test.ts src/lib/canvas/workspace.test.ts`
 
@@ -156,7 +156,7 @@ return writeCanvasWorkspaceFileOutcome(scope, "canvas.tldr", content)
 - 修改：`src/components/canvas/canvas-toolbar.tsx`
 - 修改：`src/components/canvas/canvas-toolbar.test.tsx`
 
-- [ ] **步骤 1：编写失败测试**
+- [x] **步骤 1：编写失败测试**
 
 覆盖三种协议：
 
@@ -171,13 +171,13 @@ expect(vertexProjectUrl(config)).toBe(
 
 另测：Vertex 项目协议缺少 projectId/location 时保存失败；项目 Key 不会走 Express 路径；Google 结构化 403 映射为 `SERVICE_DISABLED`、权限、Key 限制或结算/配额动作；响应不包含 Key。
 
-- [ ] **步骤 2：运行红灯测试**
+- [x] **步骤 2：运行红灯测试**
 
 运行：`pnpm test -- src/lib/canvas/provider-presets.test.ts src/lib/server/provider-config.test.ts src/app/api/provider-connections/route.test.ts src/app/api/models/route.test.ts src/app/api/images/generate/route.test.ts`
 
 预期：FAIL，缺少 `vertex-project` 和项目字段。
 
-- [ ] **步骤 3：实现最小协议拆分**
+- [x] **步骤 3：实现最小协议拆分**
 
 连接元数据新增可选字段：
 
@@ -190,7 +190,7 @@ type VertexProjectFields = {
 
 Provider 预设改成 `google-ai-studio`、`google-vertex-project`、`google-vertex-express`。AI Studio Base URL 固定规范化为 `/v1beta/openai`，图片默认模型为 `gemini-2.5-flash-image`。Vertex 项目默认 Base URL 为 `https://aiplatform.googleapis.com`、Location 为 `global`，请求使用 `x-goog-api-key` 和完整项目路径。旧 `vertex-express` 记录保持原协议，不静默转换。
 
-- [ ] **步骤 4：运行绿灯测试**
+- [x] **步骤 4：运行绿灯测试**
 
 运行：`pnpm test -- src/lib/canvas/provider-presets.test.ts src/lib/server/provider-config.test.ts src/app/api/provider-connections/route.test.ts src/app/api/models/route.test.ts src/app/api/images/generate/route.test.ts src/components/canvas/canvas-toolbar.test.tsx`
 
@@ -205,7 +205,7 @@ Provider 预设改成 `google-ai-studio`、`google-vertex-project`、`google-ver
 - 修改：`src/app/globals.css`
 - 测试：`src/lib/canvas/canvas-layers.test.ts`
 
-- [ ] **步骤 1：编写失败测试**
+- [x] **步骤 1：编写失败测试**
 
 ```tsx
 await user.dblClick(screen.getByLabelText("Agent 提示词内容"))
@@ -217,17 +217,17 @@ expect(onCommit).toHaveBeenCalledWith(`${content}追加`)
 
 另测 Esc 取消、失焦保存、resize handle 回调，以及节点更新仍写 `agentPromptContent`。
 
-- [ ] **步骤 2：运行红灯测试**
+- [x] **步骤 2：运行红灯测试**
 
 运行：`pnpm test -- src/components/canvas/agent-prompt-card.test.tsx src/lib/canvas/canvas-layers.test.ts`
 
 预期：FAIL，组件不存在或静态节点没有编辑/缩放行为。
 
-- [ ] **步骤 3：实现最小卡片**
+- [x] **步骤 3：实现最小卡片**
 
 `AgentPromptCard` 负责本地 draft 和编辑态；双击进入，`Ctrl+Enter`/blur 调用 `onCommit`，Esc 恢复旧值。`ai-canvas.tsx` 保留 `agent-prompt` 类型和元数据，只更新内容、尺寸和 `updatedAt`。缩放复用 `CanvasNodeResizeHandle` 与 `resizeCanvasNodeSize({kind:"text"})`。
 
-- [ ] **步骤 4：运行绿灯测试**
+- [x] **步骤 4：运行绿灯测试**
 
 运行：`pnpm test -- src/components/canvas/agent-prompt-card.test.tsx src/components/canvas/text-node-card.test.tsx src/lib/canvas/canvas-layers.test.ts`
 
@@ -238,7 +238,7 @@ expect(onCommit).toHaveBeenCalledWith(`${content}追加`)
 **文件：**
 - 修改：`docs/superpowers/plans/2026-08-28-project-home-google-provider-agent-prompt.md`（勾选实际完成项）
 
-- [ ] **步骤 1：运行静态和完整测试门禁**
+- [x] **步骤 1：运行静态和完整测试门禁**
 
 运行：
 
