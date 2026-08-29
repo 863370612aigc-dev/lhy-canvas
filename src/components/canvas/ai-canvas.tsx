@@ -154,6 +154,10 @@ import {
 } from "@/lib/canvas/api-config"
 import { expandBounds, findClearPlacement, intersects, normalizeBounds } from "@/lib/canvas/geometry"
 import {
+  resolveAnnotationEditPlan,
+  type AnnotationEditIntent,
+} from "@/lib/canvas/annotation-edit-plan"
+import {
   ASUI_META_VERSION,
   composeHolderMeta,
   resolveAdditionalVersionPlacement,
@@ -6962,67 +6966,119 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     }
   }, [clearGenerationOverlay, imageGenerationSettings, imageModel, imageNodeReferenceImages, prompt, referenceImages, selection, showGenerationOverlay])
 
-  const editFromAnnotation = useCallback(async (options: { rethrow?: boolean } = {}) => {
-    const editor = editorRef.current
-    if (!editor || !annotationAction) return
-    const sourceBounds = editor.getShapePageBounds(annotationAction.imageId)
-    if (!sourceBounds) return
-    const source = versions.find((version) => version.versionId === annotationAction.versionId)
+  /**
+   * Generate a new version from annotations on one image.
+   *
+   * Serves both the single-annotation and the all-annotations entry points:
+   * they are the same operation at N=1 and N>1, and `resolveAnnotationEditPlan`
+   * holds everything that actually differs between them.
+   */
+  const runAnnotationEdit = useCallback(
+    async (intent: AnnotationEditIntent, options: { rethrow?: boolean } = {}) => {
+      const editor = editorRef.current
+      if (!editor) return
+      const plan = resolveAnnotationEditPlan(intent)
+      const sourceImageId = plan.imageId as TLShapeId
+      const sourceBounds = editor.getShapePageBounds(sourceImageId)
+      if (!sourceBounds) return
+      const source = versions.find((version) => version.versionId === plan.versionId)
 
-    showGenerationOverlay(annotationAction.imageId, "正在生成新版本", "composing", "scan-light")
-    setStatus("editing")
-    setStatusDetail("")
-    try {
-      await new Promise((resolve) => window.setTimeout(resolve, 650))
-      const imageBounds = placeVersionBesideSource(
-        editor,
-        annotationAction.imageId,
-        toBounds(sourceBounds)
+      showGenerationOverlay(sourceImageId, plan.overlayLabel, plan.overlayPhase, "scan-light")
+      setStatus("editing")
+      setStatusDetail("")
+      try {
+        await new Promise((resolve) => window.setTimeout(resolve, 650))
+        const imageBounds = placeVersionBesideSource(editor, sourceImageId, toBounds(sourceBounds))
+        const relatedAnnotationIds = getRelatedAnnotationIdsForReference(
+          editor,
+          sourceImageId,
+          plan.annotationIds as TLShapeId[]
+        )
+        const sourceImageSrc =
+          (await exportAnnotatedReferenceImage(editor, sourceImageId, relatedAnnotationIds).catch(
+            (error) => {
+              console.warn("Failed to export annotated reference image", error)
+              return null
+            }
+          )) ??
+          source?.src ??
+          getImageShapeSource(editor, sourceImageId) ??
+          undefined
+
+        // A single annotation carries no text of its own until the nearby
+        // group is read; a multi edit already resolved each annotation's text.
+        const annotations: ResolvedAnnotation[] =
+          intent.kind === "single"
+            ? [
+                {
+                  annotationId: intent.annotationId,
+                  imageId: plan.imageId,
+                  versionId: plan.versionId,
+                  text: getFeedbackFromAnnotationGroup(
+                    editor,
+                    intent.annotationId as TLShapeId,
+                    relatedAnnotationIds
+                  ),
+                },
+              ]
+            : [...intent.annotations]
+
+        console.info("[asui-canvas] annotation edit", {
+          kind: plan.kind,
+          imageId: plan.imageId,
+          versionId: plan.versionId,
+          annotationCount: plan.annotationIds.length,
+          relatedAnnotationCount: relatedAnnotationIds.length,
+          annotations: annotations.map((item) => item.text),
+        })
+        if (plan.statusDetail) setStatusDetail(plan.statusDetail)
+
+        const version = await persistImageVersion(
+          await generateImageVersion({
+            prompt: source?.prompt ?? prompt,
+            feedbackItems: buildUnderstoodAnnotationFeedbackItems(editor, sourceImageId, annotations),
+            parentVersionId: parentVersionIdFromCanvasVersionId(plan.versionId),
+            bounds: imageBounds,
+            requestSize: resolveEditRequestSize(source, sourceBounds),
+            sourceImageSrc,
+          })
+        )
+        const { holderId, imageId } = createImageHolderWithImage(editor, version, imageBounds)
+        attachVersionLinkToImage(editor, imageId, sourceImageId, [...plan.annotationIds])
+        setVersionNodeLinks(getVersionNodeLinks(editor))
+        editor.select(holderId)
+        focusCanvasShape(editor, holderId, 240)
+        setVersions((current) => [...current, version])
+        setStatus("success")
+        clearGenerationOverlay()
+      } catch (error) {
+        console.error(plan.failureLabel, error)
+        const message = generationErrorMessage(error)
+        setStatus("error")
+        setStatusDetail(message)
+        setToastMessage(message)
+        clearGenerationOverlay()
+        if (options.rethrow) throw error
+      }
+    },
+    [clearGenerationOverlay, prompt, showGenerationOverlay, versions]
+  )
+
+  const editFromAnnotation = useCallback(
+    async (options: { rethrow?: boolean } = {}) => {
+      if (!annotationAction) return
+      await runAnnotationEdit(
+        {
+          kind: "single",
+          imageId: annotationAction.imageId,
+          versionId: annotationAction.versionId,
+          annotationId: annotationAction.annotationId,
+        },
+        options
       )
-      const relatedAnnotationIds = getRelatedAnnotationIdsForReference(editor, annotationAction.imageId, [
-        annotationAction.annotationId,
-      ])
-      const sourceImageSrc =
-        (await exportAnnotatedReferenceImage(editor, annotationAction.imageId, relatedAnnotationIds).catch((error) => {
-          console.warn("Failed to export annotated reference image", error)
-          return null
-        })) ??
-        source?.src ??
-        getImageShapeSource(editor, annotationAction.imageId) ??
-        undefined
-      const version = await persistImageVersion(await generateImageVersion({
-        prompt: source?.prompt ?? prompt,
-        feedbackItems: buildUnderstoodAnnotationFeedbackItems(editor, annotationAction.imageId, [
-          {
-            annotationId: annotationAction.annotationId,
-            imageId: annotationAction.imageId,
-            versionId: annotationAction.versionId,
-            text: getFeedbackFromAnnotationGroup(editor, annotationAction.annotationId, relatedAnnotationIds),
-          },
-        ]),
-        parentVersionId: parentVersionIdFromCanvasVersionId(annotationAction.versionId),
-        bounds: imageBounds,
-        requestSize: resolveEditRequestSize(source, sourceBounds),
-        sourceImageSrc,
-      }))
-      const { holderId, imageId } = createImageHolderWithImage(editor, version, imageBounds)
-      attachVersionLinkToImage(editor, imageId, annotationAction.imageId, [annotationAction.annotationId])
-      setVersionNodeLinks(getVersionNodeLinks(editor))
-      editor.select(holderId)
-      focusCanvasShape(editor, holderId, 240)
-      setVersions((current) => [...current, version])
-      setStatus("success")
-      clearGenerationOverlay()
-    } catch (error) {
-      console.error("Failed to generate from annotation", error)
-      const message = generationErrorMessage(error)
-      setStatus("error")
-      setStatusDetail(message)
-      setToastMessage(message)
-      clearGenerationOverlay()
-      if (options.rethrow) throw error
-    }
-  }, [annotationAction, clearGenerationOverlay, prompt, showGenerationOverlay, versions])
+    },
+    [annotationAction, runAnnotationEdit]
+  )
 
   const cutoutFromAnnotation = useCallback(async () => {
     const editor = editorRef.current
@@ -7178,87 +7234,21 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     }
   }, [clearGenerationOverlay, selection, showGenerationOverlay])
 
-  const editFromAllAnnotations = useCallback(async (options: { rethrow?: boolean } = {}) => {
-    const editor = editorRef.current
-    if (!editor || !multiAnnotationAction) return
-    const sourceBounds = editor.getShapePageBounds(multiAnnotationAction.imageId)
-    if (!sourceBounds) return
-    const source = versions.find((version) => version.versionId === multiAnnotationAction.versionId)
-
-    showGenerationOverlay(
-      multiAnnotationAction.imageId,
-      "正在整合多个标注",
-      "solving",
-      "scan-light"
-    )
-    setStatus("editing")
-    setStatusDetail("")
-    try {
-      await new Promise((resolve) => window.setTimeout(resolve, 650))
-      const imageBounds = placeVersionBesideSource(
-        editor,
-        multiAnnotationAction.imageId,
-        toBounds(sourceBounds)
+  const editFromAllAnnotations = useCallback(
+    async (options: { rethrow?: boolean } = {}) => {
+      if (!multiAnnotationAction) return
+      await runAnnotationEdit(
+        {
+          kind: "multi",
+          imageId: multiAnnotationAction.imageId,
+          versionId: multiAnnotationAction.versionId,
+          annotations: multiAnnotationAction.annotations,
+        },
+        options
       )
-      const relatedAnnotationIds = getRelatedAnnotationIdsForReference(
-        editor,
-        multiAnnotationAction.imageId,
-        multiAnnotationAction.annotations.map((annotation) => annotation.annotationId as TLShapeId)
-      )
-      const sourceImageSrc =
-        (await exportAnnotatedReferenceImage(editor, multiAnnotationAction.imageId, relatedAnnotationIds).catch((error) => {
-          console.warn("Failed to export annotated reference image", error)
-          return null
-        })) ??
-        source?.src ??
-        getImageShapeSource(editor, multiAnnotationAction.imageId) ??
-        undefined
-      console.info("[asui-canvas] multi annotation edit", {
-        imageId: multiAnnotationAction.imageId,
-        versionId: multiAnnotationAction.versionId,
-        annotationCount: multiAnnotationAction.annotations.length,
-        relatedAnnotationCount: relatedAnnotationIds.length,
-        annotations: multiAnnotationAction.annotations.map((annotation) => annotation.text),
-      })
-      setStatusDetail("正在整合多个标注")
-      const feedbackItems = buildUnderstoodAnnotationFeedbackItems(
-        editor,
-        multiAnnotationAction.imageId,
-        multiAnnotationAction.annotations
-      )
-      const version = await persistImageVersion(
-        await generateImageVersion({
-          prompt: source?.prompt ?? prompt,
-          feedbackItems,
-          parentVersionId: parentVersionIdFromCanvasVersionId(multiAnnotationAction.versionId),
-          bounds: imageBounds,
-          requestSize: resolveEditRequestSize(source, sourceBounds),
-          sourceImageSrc,
-        })
-      )
-      const { holderId, imageId } = createImageHolderWithImage(editor, version, imageBounds)
-      attachVersionLinkToImage(
-        editor,
-        imageId,
-        multiAnnotationAction.imageId,
-        multiAnnotationAction.annotations.map((annotation) => annotation.annotationId)
-      )
-      setVersionNodeLinks(getVersionNodeLinks(editor))
-      editor.select(holderId)
-      focusCanvasShape(editor, holderId, 240)
-      setVersions((current) => [...current, version])
-      setStatus("success")
-      clearGenerationOverlay()
-    } catch (error) {
-      console.error("Failed to generate from annotations", error)
-      const message = generationErrorMessage(error)
-      setStatus("error")
-      setStatusDetail(message)
-      setToastMessage(message)
-      clearGenerationOverlay()
-      if (options.rethrow) throw error
-    }
-  }, [clearGenerationOverlay, multiAnnotationAction, prompt, showGenerationOverlay, versions])
+    },
+    [multiAnnotationAction, runAnnotationEdit]
+  )
 
   const insertCodexResultVersion = useCallback(
     async (version: ImageVersion) => {
