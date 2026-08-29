@@ -153,6 +153,14 @@ import {
   readApiConfigFromSession,
 } from "@/lib/canvas/api-config"
 import { expandBounds, findClearPlacement, intersects, normalizeBounds } from "@/lib/canvas/geometry"
+import {
+  ASUI_META_VERSION,
+  composeHolderMeta,
+  resolveAdditionalVersionPlacement,
+  resolveVersionPlacement,
+  resolveViewportCenteredPlacement,
+  resolveWritebackTarget,
+} from "@/lib/canvas/generation-writeback"
 import { findNonOverlappingNodePlacement } from "@/lib/canvas/node-placement"
 import { convertNativeTextShapeToAiTextNode } from "@/lib/canvas/text-node-migration"
 import { connectorAttraction } from "@/lib/canvas/connector-motion"
@@ -306,7 +314,6 @@ const CANVAS_AGENT_ENABLED = ["1", "true", "yes", "on"].includes(
 )
 
 const DEFAULT_HOLDER_SIZE: CanvasSize = { width: 360, height: 480 }
-const ASUI_META_VERSION = 1
 const MAX_REFERENCE_IMAGE_BYTES = 18 * 1024 * 1024
 const MAX_REFERENCE_IMAGE_EDGE = 1800
 const QIAOMU_FONT_URL = "/fonts/PingFangQiaoMuTi.ttf"
@@ -357,6 +364,22 @@ const is3dPreviewShape = (shape?: TLShape | null) => {
 const is3dModelShape = (shape?: TLShape | null) => {
   const meta = shapeMeta(shape)
   return meta.kind === "3d-model" || meta.asuiNode === "3d-model"
+}
+
+/**
+ * Free space next to a source image, measured against everything else on the
+ * page. The source is excluded from the obstacle sweep so it cannot block its
+ * own result.
+ */
+function placeVersionBesideSource(editor: Editor, sourceImageId: TLShapeId, sourceBounds: Bounds) {
+  const obstacles = editor
+    .getCurrentPageShapes()
+    .filter((shape) => shape.id !== sourceImageId)
+    .map((shape) => editor.getShapePageBounds(shape.id))
+    .filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
+    .map(toBounds)
+
+  return resolveVersionPlacement({ anchor: sourceBounds, obstacles })
 }
 
 function detachNestedCanvasNodeFrames(editor: Editor) {
@@ -6903,27 +6926,24 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         editor.updateShape({
           id: holderId,
           type: holderShape.type,
-          meta: {
-            ...holderShape.meta,
-            kind: "image-holder",
-            asuiNode: "image-holder",
-            asuiMetaVersion: ASUI_META_VERSION,
-            latestImageShapeId: imageId,
-            latestVersionId: version.versionId,
-            modelId: imageModel,
-            prompt: prompt.trim(),
-            resolvedPrompt: effectivePrompt,
-            imageGenerationSettings,
-          },
+          meta: composeHolderMeta({
+            existingMeta: holderShape.meta,
+            imageShapeId: imageId,
+            versionId: version.versionId,
+            generation: {
+              modelId: imageModel,
+              prompt: prompt.trim(),
+              resolvedPrompt: effectivePrompt,
+              imageGenerationSettings,
+            },
+          }),
         })
       }
       additionalVersions.forEach((additionalVersion, index) => {
-        const placement = placeRootCanvasNode(editor, {
-          x: imageBounds.x + (imageBounds.w + 48) * (index + 1),
-          y: imageBounds.y,
-          w: imageBounds.w,
-          h: imageBounds.h,
-        })
+        const placement = placeRootCanvasNode(
+          editor,
+          resolveAdditionalVersionPlacement({ base: imageBounds, index })
+        )
         createImageHolderWithImage(editor, additionalVersion, placement)
       })
       editor.select(holderId)
@@ -6954,19 +6974,11 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     setStatusDetail("")
     try {
       await new Promise((resolve) => window.setTimeout(resolve, 650))
-      const obstacles = editor
-        .getCurrentPageShapes()
-        .filter((shape) => shape.id !== annotationAction.imageId)
-        .map((shape) => editor.getShapePageBounds(shape.id))
-        .filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
-        .map(toBounds)
-      const imageBounds = findClearPlacement({
-        anchor: toBounds(sourceBounds),
-        width: sourceBounds.w,
-        height: sourceBounds.h,
-        obstacles,
-        margin: 190,
-      })
+      const imageBounds = placeVersionBesideSource(
+        editor,
+        annotationAction.imageId,
+        toBounds(sourceBounds)
+      )
       const relatedAnnotationIds = getRelatedAnnotationIdsForReference(editor, annotationAction.imageId, [
         annotationAction.annotationId,
       ])
@@ -7183,19 +7195,11 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     setStatusDetail("")
     try {
       await new Promise((resolve) => window.setTimeout(resolve, 650))
-      const obstacles = editor
-        .getCurrentPageShapes()
-        .filter((shape) => shape.id !== multiAnnotationAction.imageId)
-        .map((shape) => editor.getShapePageBounds(shape.id))
-        .filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
-        .map(toBounds)
-      const imageBounds = findClearPlacement({
-        anchor: toBounds(sourceBounds),
-        width: sourceBounds.w,
-        height: sourceBounds.h,
-        obstacles,
-        margin: 190,
-      })
+      const imageBounds = placeVersionBesideSource(
+        editor,
+        multiAnnotationAction.imageId,
+        toBounds(sourceBounds)
+      )
       const relatedAnnotationIds = getRelatedAnnotationIdsForReference(
         editor,
         multiAnnotationAction.imageId,
@@ -7274,88 +7278,86 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         multiAnnotationAction?.annotations.map((annotation) => annotation.annotationId) ??
         (annotationAction ? [annotationAction.annotationId] : [])
 
-      if (sourceImageId && sourceBounds) {
-        const obstacles = editor
-          .getCurrentPageShapes()
-          .filter((shape) => shape.id !== sourceImageId)
-          .map((shape) => editor.getShapePageBounds(shape.id))
-          .filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
-          .map(toBounds)
-        const imageBounds = findClearPlacement({
-          anchor: toBounds(sourceBounds),
-          width: sourceBounds.w,
-          height: sourceBounds.h,
-          obstacles,
-          margin: 190,
-        })
-        const { holderId, imageId } = createImageHolderWithImage(editor, savedVersion, imageBounds)
-        attachVersionLinkToImage(
-          editor,
-          imageId,
-          sourceImageId,
-          sourceAnnotationIds
-        )
-        setVersionNodeLinks(getVersionNodeLinks(editor))
+      const selectedHolderId = selection?.kind === "holder" ? (selection.shapeId as TLShapeId) : null
+      const selectedHolderShape = selectedHolderId ? editor.getShape(selectedHolderId) : null
+      const selectedHolderBounds = selectedHolderId
+        ? editor.getShapePageBounds(selectedHolderId)
+        : null
+      // A holder can receive the image directly only while it is still on the
+      // page and still an image holder.
+      const selectedHolderReceivable =
+        selectedHolderId && selectedHolderBounds && isImageHolderShape(selectedHolderShape)
+          ? selectedHolderId
+          : null
+
+      const target = resolveWritebackTarget({
+        sourceImageId,
+        sourceHasBounds: Boolean(sourceBounds),
+        selectedHolderId: selectedHolderReceivable,
+        annotationIds: sourceAnnotationIds,
+      })
+
+      /**
+       * The tail all three targets share. `focus` pans to the result; it is
+       * skipped when the image landed in the holder the user already has
+       * selected and is looking at.
+       */
+      const commit = (holderId: TLShapeId, { focus }: { focus: boolean }) => {
         editor.select(holderId)
-        focusCanvasShape(editor, holderId, 240)
+        if (focus) focusCanvasShape(editor, holderId, 240)
         setVersions((current) => [...current, savedVersion])
         setStatus("success")
         setStatusDetail("")
+      }
+
+      if (target.kind === "beside-source" && sourceImageId && sourceBounds) {
+        const imageBounds = placeVersionBesideSource(editor, sourceImageId, toBounds(sourceBounds))
+        const { holderId, imageId } = createImageHolderWithImage(editor, savedVersion, imageBounds)
+        attachVersionLinkToImage(editor, imageId, sourceImageId, [...target.annotationIds])
+        setVersionNodeLinks(getVersionNodeLinks(editor))
+        commit(holderId, { focus: true })
         return
       }
 
-      if (selection?.kind === "holder") {
-        const holderId = selection.shapeId as TLShapeId
-        const holderBounds = editor.getShapePageBounds(holderId)
-        const holderShape = editor.getShape(holderId)
-        if (holderBounds && isImageHolderShape(holderShape)) {
-          const imageBounds = toBounds(holderBounds)
-          const imageId =
-            holderShape?.type === "frame"
-              ? createImageShape(
-                  editor,
-                  savedVersion,
-                  { x: 0, y: 0, w: imageBounds.w, h: imageBounds.h },
-                  { parentId: holderId }
-                )
-              : createImageShape(editor, savedVersion, imageBounds)
-          if (holderShape) {
-            editor.updateShape({
-              id: holderId,
-              type: holderShape.type,
-              meta: {
-                ...holderShape.meta,
-                kind: "image-holder",
-                asuiNode: "image-holder",
-                asuiMetaVersion: ASUI_META_VERSION,
-                latestImageShapeId: imageId,
-                latestVersionId: savedVersion.versionId,
-              },
-            })
-          }
-          editor.select(holderId)
-          setVersions((current) => [...current, savedVersion])
-          setStatus("success")
-          setStatusDetail("")
-          return
+      if (target.kind === "into-holder" && selectedHolderBounds) {
+        const holderId = target.holderId as TLShapeId
+        const imageBounds = toBounds(selectedHolderBounds)
+        const imageId =
+          selectedHolderShape?.type === "frame"
+            ? createImageShape(
+                editor,
+                savedVersion,
+                { x: 0, y: 0, w: imageBounds.w, h: imageBounds.h },
+                { parentId: holderId }
+              )
+            : createImageShape(editor, savedVersion, imageBounds)
+        if (selectedHolderShape) {
+          editor.updateShape({
+            id: holderId,
+            type: selectedHolderShape.type,
+            // No `generation`: a Codex result carries none of this canvas's
+            // composer state, so the holder keeps the prompt and model it was
+            // generated from.
+            meta: composeHolderMeta({
+              existingMeta: selectedHolderShape.meta,
+              imageShapeId: imageId,
+              versionId: savedVersion.versionId,
+            }),
+          })
         }
+        commit(holderId, { focus: false })
+        return
       }
 
-      const viewport = editor.getViewportPageBounds()
-      const width = Math.min(savedVersion.width, Math.max(240, viewport.w * 0.4))
-      const height = Math.max(120, width * (savedVersion.height / Math.max(1, savedVersion.width)))
-      const placement = placeRootCanvasNode(editor, {
-        x: viewport.x + viewport.w / 2 - width / 2,
-        y: viewport.y + viewport.h / 2 - height / 2,
-        w: width,
-        h: height,
-      })
+      const placement = placeRootCanvasNode(
+        editor,
+        resolveViewportCenteredPlacement({
+          image: savedVersion,
+          viewport: toBounds(editor.getViewportPageBounds()),
+        })
+      )
       const { holderId } = createImageHolderWithImage(editor, savedVersion, placement)
-      editor.select(holderId)
-      focusCanvasShape(editor, holderId, 240)
-      setVersions((current) => [...current, savedVersion])
-      setStatus("success")
-      setStatusDetail("")
+      commit(holderId, { focus: true })
     },
     [annotationAction, multiAnnotationAction, selection]
   )
