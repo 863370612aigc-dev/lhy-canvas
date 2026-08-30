@@ -9,7 +9,7 @@ type ServiceState = {
 }
 
 declare global {
-  var __asuiBirefnetService: ServiceState | undefined
+  var __lhyBirefnetService: ServiceState | undefined
 }
 
 const DEFAULT_PORT = 7861
@@ -17,8 +17,8 @@ const DEFAULT_HOST = "127.0.0.1"
 export const DEFAULT_BIREFNET_SERVICE_URL = `http://${DEFAULT_HOST}:${DEFAULT_PORT}`
 
 const state = () => {
-  globalThis.__asuiBirefnetService ??= { logs: [] }
-  return globalThis.__asuiBirefnetService
+  globalThis.__lhyBirefnetService ??= { logs: [] }
+  return globalThis.__lhyBirefnetService
 }
 
 const pushLog = (message: string) => {
@@ -104,12 +104,12 @@ export async function startBirefnetService() {
   current.process = child
   current.startedAt = new Date().toISOString()
   current.logs = []
-  pushLog(`[asui] starting ${python} ${scriptPath}`)
+  pushLog(`[lhy] starting ${python} ${scriptPath}`)
 
   child.stdout.on("data", (chunk) => pushLog(String(chunk).trim()))
   child.stderr.on("data", (chunk) => pushLog(String(chunk).trim()))
   child.on("exit", (code, signal) => {
-    pushLog(`[asui] exited code=${code ?? "null"} signal=${signal ?? "null"}`)
+    pushLog(`[lhy] exited code=${code ?? "null"} signal=${signal ?? "null"}`)
     if (state().process === child) {
       state().process = undefined
       state().startedAt = undefined
@@ -140,7 +140,7 @@ export async function stopBirefnetService() {
   child.kill("SIGTERM")
   current.process = undefined
   current.startedAt = undefined
-  pushLog("[asui] stop requested")
+  pushLog("[lhy] stop requested")
 
   return {
     running: false,

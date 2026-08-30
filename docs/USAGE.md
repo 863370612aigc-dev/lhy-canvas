@@ -4,13 +4,13 @@
 
 日常使用不需要运行终端命令：
 
-1. macOS：双击项目根目录的 `Start ASUI Canvas.command`。
-2. Windows：双击项目根目录的 `Start ASUI Canvas.bat`。
+1. macOS：双击项目根目录的 `Start LHY Canvas.command`。
+2. Windows：双击项目根目录的 `Start LHY Canvas.bat`。
 3. 启动器会自动安装依赖、创建默认 `.env.local`，并在浏览器打开画布。
 
 默认地址为 `http://localhost:3001`。首次只需保证电脑已安装 Node.js `^20.19.0 || >=22.12.0`；不需要手动安装项目依赖或配置环境变量。若本地依赖锁文件不同步，启动器会自动修复依赖安装。
 
-关于端口：Windows 的 `Start LHY Canvas.bat` 固定使用 3001，不会自动换端口——浏览器按“协议 + 主机 + 端口”隔离画布数据，换端口会出现一张空画布。若 3001 被其他程序占用，启动器会明确报错并停止。macOS 的 `Start ASUI Canvas.command` 目前仍会在端口占用时顺延到下一个可用端口。
+关于端口：Windows 的 `Start LHY Canvas.bat` 固定使用 3001，不会自动换端口——浏览器按“协议 + 主机 + 端口”隔离画布数据，换端口会出现一张空画布。若 3001 被其他程序占用，启动器会明确报错并停止。macOS 的 `Start LHY Canvas.command` 目前仍会在端口占用时顺延到下一个可用端口。
 
 ## 2. 创建生图节点
 
@@ -32,7 +32,7 @@
 
 ## 4. 配置图像模型
 
-1. 点击顶部左侧的「阿水画布」。
+1. 点击顶部左侧的「LHY 画布」。
 2. 填写 Base URL，例如 `https://api.openai.com/v1` 或 `https://openrouter.ai/api/v1`。
 3. 填写 API Key。
 4. 填写可用的图像生成模型名称。

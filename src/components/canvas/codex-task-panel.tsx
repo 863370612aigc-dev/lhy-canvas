@@ -66,7 +66,7 @@ export function CodexTaskPanel({
   const codexMessage = [
     taskId
       ? `请读取本地画布任务 ${taskId}，只处理生图/改图，不执行代码修改。`
-      : "来自 ASUI 画布的任务：",
+      : "来自 LHY 画布的任务：",
     inferredInstruction,
     "",
     `当前上下文：${selectedShapeIds.length} 个选中节点，${effectiveAnnotationIds.length} 个标注，尺寸 ${effectiveWidth} × ${effectiveHeight}${

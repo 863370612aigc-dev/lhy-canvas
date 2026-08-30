@@ -1,6 +1,6 @@
 # img2threejs attribution
 
-ASUI Canvas 的“图片转 3D Skill”参考了
+LHY Canvas 的“图片转 3D Skill”参考了
 [img2threejs/img2threejs](https://github.com/img2threejs/img2threejs) 的分阶段图片准入、
 建模规格、程序化 Three.js 建模和质量合同方法。
 

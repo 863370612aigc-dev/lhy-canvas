@@ -89,7 +89,7 @@ async function chooseDirectory() {
   }
   const { stdout } = await execFileAsync("/usr/bin/osascript", [
     "-e",
-    'POSIX path of (choose folder with prompt "选择 ASUI 无限画布工作空间")',
+    'POSIX path of (choose folder with prompt "选择 LHY 无限画布工作空间")',
   ])
   const selected = stdout.trim()
   if (!selected) throw Object.assign(new Error("没有选择工作空间文件夹"), {

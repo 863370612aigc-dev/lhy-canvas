@@ -28,7 +28,7 @@ describe("buildCanvasContextSnapshot", () => {
             id: "annotation-selected",
             kind: "annotation",
             sourceNodeId: SOURCE_NODE.id,
-            text: "把标题改成阿水画布",
+            text: "把标题改成LHY 画布",
             bounds: { x: 150, y: 120, w: 240, h: 90 },
           },
           {
@@ -59,7 +59,7 @@ describe("buildCanvasContextSnapshot", () => {
       "annotation-not-selected",
     ])
     expect(snapshot.annotations.map((annotation) => annotation.text)).toEqual([
-      "把标题改成阿水画布",
+      "把标题改成LHY 画布",
       "底部年份改成 2027",
     ])
   })

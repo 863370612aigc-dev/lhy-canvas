@@ -1,4 +1,4 @@
-# 阿水画布 Asui Canvas
+# LHY 画布 LHY Canvas
 
 一个面向 AI 图像创作的无限画布工作台。在同一张画布上完成生图、直接批注、局部精确修改与版本追溯，让图像迭代像在设计稿上改稿一样直观。
 
@@ -17,8 +17,8 @@
 
 ### 一键启动（推荐）
 
-- macOS：双击项目根目录的 `Start ASUI Canvas.command`。
-- Windows：双击项目根目录的 `Start ASUI Canvas.bat`。
+- macOS：双击项目根目录的 `Start LHY Canvas.command`。
+- Windows：双击项目根目录的 `Start LHY Canvas.bat`。
 - 终端用户也只需执行 `npm run start:one-click`。
 
 启动器会自动检查 Node.js、首次安装项目依赖、创建安全的 `.env.local` 默认文件，并在浏览器中打开画布。地址为 `http://localhost:3001`。Windows 启动器固定使用该端口，不会自动顺延——浏览器按“协议 + 主机 + 端口”隔离画布数据，换端口会得到一张空画布；端口被其他程序占用时会明确报错并停止。macOS 启动器目前仍会顺延到下一个可用端口。若本地依赖锁文件不同步，启动器会自动修复依赖安装。
@@ -70,7 +70,7 @@ npm run build
 
 ## API 配置与密钥安全
 
-点击顶部「阿水画布」打开 API 配置，填写 OpenAI 兼容接口或 OpenRouter 的 Base URL、API Key 和图像模型名称。
+点击顶部「LHY 画布」打开 API 配置，填写 OpenAI 兼容接口或 OpenRouter 的 Base URL、API Key 和图像模型名称。
 
 - API Key 只存在当前浏览器标签的 `sessionStorage` 中。
 - 关闭标签页后会话配置自动失效。

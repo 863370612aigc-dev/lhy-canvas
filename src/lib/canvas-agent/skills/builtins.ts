@@ -208,7 +208,7 @@ description: 社交卡片编排 Skill。把长内容拆成小红书 3:4 卡片�
 
 # guizang-social-card-skill
 
-本 Skill 参考 guizang-social-card-skill 的内容拆解与视觉系统方法，重新实现为 ASUI 原生工作流。它不复制或执行上游 HTML、脚本、模板、浏览器自动化与网络搜索，只调用当前工具配置的文字模型、图片模型和画布写回命令。
+本 Skill 参考 guizang-social-card-skill 的内容拆解与视觉系统方法，重新实现为 LHY 原生工作流。它不复制或执行上游 HTML、脚本、模板、浏览器自动化与网络搜索，只调用当前工具配置的文字模型、图片模型和画布写回命令。
 
 ## 必要输入与一次性素材选择
 
@@ -246,7 +246,7 @@ description: 人物写真导演 Skill。把人物、场景和情绪需求编译�
 
 # 人物写真 Skill
 
-本 Skill 参考 female-portrait-director 的导演式写真方法，适用于时尚杂志、旅行、生活方式、职业形象、棚拍、复古、电影感和风格化写真。只调用 ASUI 当前配置的文字与图片模型。
+本 Skill 参考 female-portrait-director 的导演式写真方法，适用于时尚杂志、旅行、生活方式、职业形象、棚拍、复古、电影感和风格化写真。只调用 LHY 当前配置的文字与图片模型。
 
 ## 安全与身份
 
@@ -284,7 +284,7 @@ description: 手绘故事视频 Skill。把故事或有序图片拆成 3:4 叙�
 
 # story-to-handdrawn-video
 
-本 Skill 参考 story-to-handdrawn-video 的叙事节拍和手绘揭示语言，改写为 ASUI 原生生成链路。它不安装或执行 Remotion、Node、Python、FFmpeg、Chrome，也不使用 Codex Image2 或独立 OpenAI API；全部文字、图片和视频生成均使用工具设置中当前选择的模型。
+本 Skill 参考 story-to-handdrawn-video 的叙事节拍和手绘揭示语言，改写为 LHY 原生生成链路。它不安装或执行 Remotion、Node、Python、FFmpeg、Chrome，也不使用 Codex Image2 或独立 OpenAI API；全部文字、图片和视频生成均使用工具设置中当前选择的模型。
 
 ## 输入
 
@@ -318,7 +318,7 @@ description: 图片风格转换 Skill。把当前选中的人物、动物、物�
 
 # 画布 3D 贴纸风格转换
 
-本 Skill 内置自 Canvas 3D Sticker Stylizer，并改写为 ASUI 原生图片工作流。它只调用工具当前配置的文字模型、图片模型和类型化画布写回命令，不执行外部脚本、网络请求、文件操作或第三方模型。
+本 Skill 内置自 Canvas 3D Sticker Stylizer，并改写为 LHY 原生图片工作流。它只调用工具当前配置的文字模型、图片模型和类型化画布写回命令，不执行外部脚本、网络请求、文件操作或第三方模型。
 
 ## 输入与任务边界
 
@@ -362,7 +362,7 @@ description: 中文正文配图 Skill。把文章、观点、流程或方法论�
 
 # Ian 小蓝滴配图
 
-本 Skill 内置自 Ian 小蓝滴配图方法，并改写为 ASUI 原生图片工作流。它只使用工具当前配置的文字模型、图片模型和类型化画布命令，不执行外部脚本、网络请求或任意文件写入。
+本 Skill 内置自 Ian 小蓝滴配图方法，并改写为 LHY 原生图片工作流。它只使用工具当前配置的文字模型、图片模型和类型化画布命令，不执行外部脚本、网络请求或任意文件写入。
 
 ## 两种独立任务
 
@@ -401,7 +401,7 @@ description: 古诗词视觉叙事 Skill。把完整诗词拆为连续的无字�
 
 # 古诗词丝绸视频
 
-本 Skill 参考 hbg-classical-poem-silk-video，改写为 ASUI 原生图片与视频链路。先解析诗题、作者、时代、地点、季节、意象、动作和情绪弧线，再按诗句分组生成独立场景图与对应视频。四句以内默认一行一场景，超过四句默认两行一场景；一次最多六个场景。
+本 Skill 参考 hbg-classical-poem-silk-video，改写为 LHY 原生图片与视频链路。先解析诗题、作者、时代、地点、季节、意象、动作和情绪弧线，再按诗句分组生成独立场景图与对应视频。四句以内默认一行一场景，超过四句默认两行一场景；一次最多六个场景。
 
 ## 交付与问询
 - 必须获得完整诗词或明确的诗句文本；用户已提供的内容不重复询问。

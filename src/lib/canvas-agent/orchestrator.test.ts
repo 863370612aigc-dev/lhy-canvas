@@ -303,7 +303,7 @@ describe("runAgentTaskTick", () => {
       },
       conversationHistory: [
         { role: "user" as const, content: "你好" },
-        { role: "assistant" as const, content: "你好，我是阿水画布 Agent。" },
+        { role: "assistant" as const, content: "你好，我是LHY 画布 Agent。" },
       ],
     }
 
@@ -1246,7 +1246,7 @@ describe("runAgentTaskTick", () => {
           {
             id: "annotation-1",
             sourceNodeId: "image-1",
-            text: "把标题改成阿水画布",
+            text: "把标题改成LHY 画布",
             bounds: { x: 20, y: 20, w: 160, h: 40 },
           },
         ],
@@ -1278,7 +1278,7 @@ describe("runAgentTaskTick", () => {
       height: 270,
     })
     expect(compiled.compiledPrompt?.outputs[0].prompt).toContain(
-      "把标题改成阿水画布"
+      "把标题改成LHY 画布"
     )
   })
 

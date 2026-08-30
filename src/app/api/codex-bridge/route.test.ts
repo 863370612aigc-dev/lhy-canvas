@@ -17,7 +17,7 @@ vi.mock("../../../lib/codex-bridge/app-server", async (importOriginal) => {
       visible: true,
       notifications: ["turn/started", "turn/completed"],
       cardTool: {
-        name: "open_asui_canvas_card",
+        name: "open_lhy_canvas_card",
         taskId: "task-asui-test",
       },
     })),

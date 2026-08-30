@@ -1,10 +1,10 @@
 {
   "mcpServers": {
-    "asui-canvas-card": {
+    "lhy-canvas-card": {
       "cwd": ".",
       "command": "node",
       "args": [
-        "./mcp/asui-card-server.mjs"
+        "./mcp/lhy-card-server.mjs"
       ]
     }
   }

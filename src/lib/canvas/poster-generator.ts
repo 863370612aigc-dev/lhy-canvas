@@ -90,7 +90,7 @@ export async function generatePoster({
       <circle cx="640" cy="850" r="66" fill="${accent}"/>
       <text x="640" y="840" text-anchor="middle" fill="#1a120d" font-size="18" font-weight="800">今日限定</text>
       <text x="640" y="875" text-anchor="middle" fill="#1a120d" font-size="27" font-weight="900">¥ 29</text>
-      <text x="90" y="940" fill="#f5e9d4" font-size="24" font-weight="800">ASUI CREATIVE LAB</text>
+      <text x="90" y="940" fill="#f5e9d4" font-size="24" font-weight="800">LHY CREATIVE LAB</text>
       <text x="90" y="974" fill="#9f8d80" font-size="17" letter-spacing="4">CRAFTED ON AN INFINITE CANVAS</text>
     </svg>
   `

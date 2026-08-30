@@ -1058,7 +1058,7 @@ describe("resolveBuiltinSkillIntake", () => {
     )
 
     const ready = resolveBuiltinSkillIntake({
-      userInstruction: "品牌名称：ASUI，背景色：薄荷绿，使用纯文字字标",
+      userInstruction: "品牌名称：LHY，背景色：薄荷绿，使用纯文字字标",
       skill: skill("品牌贴纸写真 Skill"),
       generationCapabilities: { image: true, video: false },
     })
@@ -1075,7 +1075,7 @@ describe("resolveBuiltinSkillIntake", () => {
     expect(missing.clarification?.message).toContain("金属对象颜色")
 
     const officialDefault = resolveBuiltinSkillIntake({
-      userInstruction: "品牌名称：ASUI，背景色：深灰，金属颜色：枪灰色",
+      userInstruction: "品牌名称：LHY，背景色：深灰，金属颜色：枪灰色",
       skill: skill("generate-metal-logo-sculpture"),
       generationCapabilities: { image: true, video: false },
     })
@@ -1100,7 +1100,7 @@ describe("resolveBuiltinSkillIntake", () => {
     )
 
     const wordmark = resolveBuiltinSkillIntake({
-      userInstruction: "品牌名称：ASUI，背景色：深灰，金属颜色：枪灰色，使用纯文字字标",
+      userInstruction: "品牌名称：LHY，背景色：深灰，金属颜色：枪灰色，使用纯文字字标",
       skill: skill("generate-metal-logo-sculpture"),
       generationCapabilities: { image: true, video: false },
     })
@@ -1109,7 +1109,7 @@ describe("resolveBuiltinSkillIntake", () => {
     expect(wordmark.resolvedInstruction).not.toContain("使用官方品牌图标")
 
     const ready = resolveBuiltinSkillIntake({
-      userInstruction: "品牌名称：ASUI，背景色：深灰，金属颜色：枪灰色",
+      userInstruction: "品牌名称：LHY，背景色：深灰，金属颜色：枪灰色",
       skill: skill("generate-metal-logo-sculpture"),
       context: imageContext(),
       generationCapabilities: { image: true, video: false },
