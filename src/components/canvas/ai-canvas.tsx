@@ -158,6 +158,7 @@ import {
   type AnnotationEditIntent,
 } from "@/lib/canvas/annotation-edit-plan"
 import { resolveCanvasRecoveryPlan } from "@/lib/canvas/canvas-recovery-plan"
+import { resolveSelectionPanels } from "@/lib/canvas/selection-panels"
 import {
   ASUI_META_VERSION,
   composeHolderMeta,
@@ -4368,8 +4369,16 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     // reference resolvers below set the real count for the new selection.
     setPendingReferenceCount(0)
 
+    // Clear whatever this selection cannot show, derived from one table rather
+    // than hand-listed per branch. Branches below only set what they own.
+    const panels = resolveSelectionPanels(nextSelection?.kind ?? null)
+    if (!panels.imageReferences) setImageNodeReferenceImages([])
+    if (!panels.videoReferences) setVideoReferenceImages([])
+    if (!panels.sizeBar) setSizeBar(null)
+    if (!panels.generationPanel) setGenerationPanelPosition(null)
+    if (!panels.connectorMenu) setNodeConnectorMenu(null)
+
     if (nextSelection?.kind === "holder") {
-      setVideoReferenceImages([])
       const selectedImageNodeId = nextSelection.shapeId
       const bounds = editor.getShapePageBounds(nextSelection.shapeId as TLShapeId)
       if (bounds) {
@@ -4405,12 +4414,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
           setPendingReferenceCount(result.pendingCount)
         }
       })
-    } else if (nextSelection?.kind === "image") {
-      setImageNodeReferenceImages([])
-      setGenerationPanelPosition(null)
-      setSizeBar(null)
     } else if (nextSelection?.kind === "video") {
-      setImageNodeReferenceImages([])
       const bounds = editor.getShapePageBounds(nextSelection.shapeId as TLShapeId)
       const viewportBounds = getViewportShapeBounds(editor, nextSelection.shapeId as TLShapeId)
       if (bounds) {
@@ -4443,9 +4447,6 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         }
       })
     } else if (nextSelection?.kind === "text") {
-      setImageNodeReferenceImages([])
-      setVideoReferenceImages([])
-      setSizeBar(null)
       const shape = editor.getShape(nextSelection.shapeId as TLShapeId)
       const meta = shapeMeta(shape)
       setTextPrompt(getPendingTextComposerPrompt(meta))
@@ -4459,11 +4460,6 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
           revealDockedGenerationPanel(editor, nextSelection.shapeId as TLShapeId, viewportBounds)
         )
       }
-    } else {
-      setImageNodeReferenceImages([])
-      setGenerationPanelPosition(null)
-      setNodeConnectorMenu(null)
-      setVideoReferenceImages([])
     }
 
     const selectedShape = editor.getOnlySelectedShape()
