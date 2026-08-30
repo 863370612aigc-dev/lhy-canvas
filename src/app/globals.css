@@ -5841,3 +5841,7 @@
   outline: 2px solid rgb(255 255 255 / 0.8);
   outline-offset: 2px;
 }
+
+.generation-panel-status-message.is-scale {
+  color: rgb(255 255 255 / 0.5);
+}
