@@ -157,6 +157,7 @@ import {
   resolveAnnotationEditPlan,
   type AnnotationEditIntent,
 } from "@/lib/canvas/annotation-edit-plan"
+import { resolveCanvasRecoveryPlan } from "@/lib/canvas/canvas-recovery-plan"
 import {
   ASUI_META_VERSION,
   composeHolderMeta,
@@ -5547,8 +5548,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       const state = await backupApi.publish({
         browser: captured.browser,
         baseRevision: comparison.serverRevision,
-        acknowledgement:
-          comparison.status === "browser-new" ? "browser-new" : "browser-wins",
+        acknowledgement: resolveCanvasRecoveryPlan(comparison).publishAcknowledgement,
       })
       finishRecovery(state.revision)
     } finally {
@@ -5569,17 +5569,22 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         throw new Error("检测到未完成的恢复，请先继续或回滚")
       }
       if (!state) throw new Error("本机安全副本不可用")
-      const result = recoveryComparison?.status === "conflict" && recoveryComparison.reason === "browser-empty"
-        ? await loadStoredServerCanvasIntoEmptyBrowser({
-            api: backupApi,
-            serverState: state,
-            adapter: restoreAdapter,
-          })
-        : await loadStoredServerCanvasWithSafety({
+      // With no comparison there is nothing telling us the browser is empty,
+      // so take the path that keeps a safety copy.
+      const needsSafetyCopy = recoveryComparison
+        ? resolveCanvasRecoveryPlan(recoveryComparison).captureSafetyCopy
+        : true
+      const result = needsSafetyCopy
+        ? await loadStoredServerCanvasWithSafety({
             api: backupApi,
             serverState: state,
             captureBrowser: () =>
               captureBrowserCanvas(editor, versionsRef.current),
+            adapter: restoreAdapter,
+          })
+        : await loadStoredServerCanvasIntoEmptyBrowser({
+            api: backupApi,
+            serverState: state,
             adapter: restoreAdapter,
           })
       finishRecovery(result.revision)
@@ -5589,11 +5594,11 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
   }, [backupApi, finishRecovery, recoveryComparison, restoreAdapter, transitionBootState])
 
   useEffect(() => {
+    if (!recoveryComparison || recoveryBusyAction) return
+    if (!resolveCanvasRecoveryPlan(recoveryComparison).autoRestoreServer) return
     if (
-      recoveryComparison?.status !== "conflict" ||
-      recoveryComparison.reason !== "browser-empty" ||
-      recoveryBusyAction ||
-      autoServerRecoveryRevisionRef.current === `${projectId}:${recoveryComparison.serverRevision}`
+      autoServerRecoveryRevisionRef.current ===
+      `${projectId}:${recoveryComparison.serverRevision}`
     ) return
     autoServerRecoveryRevisionRef.current = `${projectId}:${recoveryComparison.serverRevision}`
     void restoreServerCanvas().catch((error) => {

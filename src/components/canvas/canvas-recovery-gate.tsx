@@ -10,13 +10,11 @@ import {
 } from "react"
 import { createPortal } from "react-dom"
 
-import type { UntouchedCanvasComparison } from "@/lib/canvas-backup/current-state"
 import type { RestoreJournal } from "@/lib/canvas-backup/restore-contract"
 
-export type CanvasRecoveryComparison = Extract<
-  UntouchedCanvasComparison,
-  { status: "browser-new" | "conflict" }
->
+import type { CanvasRecoveryComparison } from "@/lib/canvas/canvas-recovery-plan"
+
+export type { CanvasRecoveryComparison }
 
 export type CanvasRecoveryAction =
   | "use-browser"
