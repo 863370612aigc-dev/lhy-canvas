@@ -53,6 +53,7 @@ import {
   getStoredAgentTask,
   saveStoredAgentTask,
 } from "./task-store"
+import { MAX_TICKS_PER_REQUEST, decideNextAgentTick } from "./tick-loop"
 
 export type RunAgentTaskDependencies = {
   root?: string
@@ -685,6 +686,43 @@ function completePreparationSteps(task: AgentTask) {
           : step
       ),
     },
+  }
+}
+
+/**
+ * Advance a task as far as one request usefully can.
+ *
+ * `runAgentTaskTick` moves exactly one status, which is what the state machine
+ * and its tests are built on; this wraps it rather than changing it. The loop
+ * stops wherever `decideNextAgentTick` says the client or the user owns the
+ * next move, so every status is still written in order and the task list still
+ * shows each step — it just no longer costs a round-trip and a pacing delay to
+ * get from one preparatory status to the next.
+ */
+export async function runAgentTaskUntilYield(
+  taskId: string,
+  dependencies: RunAgentTaskDependencies
+): Promise<AgentTask> {
+  const stored = await getStoredAgentTask(taskId, dependencies.root)
+  if (!stored) throw new AgentTaskNotFoundError(taskId)
+
+  let previousStatus = stored.task.status
+  let task = stored.task
+  let ticksUsed = 0
+
+  for (;;) {
+    task = await runAgentTaskTick(taskId, dependencies)
+    ticksUsed += 1
+
+    const decision = decideNextAgentTick({
+      status: task.status,
+      previousStatus,
+      ticksUsed,
+      maxTicks: MAX_TICKS_PER_REQUEST,
+    })
+    if (!decision.continue) return task
+
+    previousStatus = task.status
   }
 }
 

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { z } from "zod"
 
 import { isCanvasAgentEnabled } from "../../../../../../lib/canvas-agent/feature-flags"
-import { runAgentTaskTick } from "../../../../../../lib/canvas-agent/orchestrator"
+import { runAgentTaskUntilYield } from "../../../../../../lib/canvas-agent/orchestrator"
 import { AgentTaskNotFoundError } from "../../../../../../lib/canvas-agent/task-store"
 import { getStoredAgentTask } from "../../../../../../lib/canvas-agent/task-store"
 import { agentProjectIdSchema } from "../../../../../../lib/canvas-agent/task-schema"
@@ -70,7 +70,7 @@ export async function POST(request: Request, context: RouteContext) {
     if (!(await getStoredAgentTask(taskId, undefined, input.projectId))) {
       throw new AgentTaskNotFoundError(taskId)
     }
-    const task = await runAgentTaskTick(taskId, {
+    const task = await runAgentTaskUntilYield(taskId, {
       apiOrigin: new URL(request.url).origin,
       conversationHistory: input.conversationHistory,
       textCredentials: textProvider
