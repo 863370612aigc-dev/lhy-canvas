@@ -13,6 +13,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage --coverage.provider=v8 --coverage.include='src/lib/**' --coverage.include='src/app/api/**'",
     "brand:assets": "node scripts/generate-lhy-brand-assets.mjs",
     "codex:image-runner": "node scripts/codex-image-runner.mjs",
     "lhy:codex-card-server": "node mcp/lhy-card-server.mjs"
@@ -51,6 +52,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.185.1",
+    "@vitest/coverage-v8": "^4.1.10",
     "eslint": "^9",
     "eslint-config-next": "16.2.9",
     "jsdom": "^27.4.0",
