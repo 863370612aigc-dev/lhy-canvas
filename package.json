@@ -13,7 +13,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage --coverage.provider=v8 --coverage.include='src/lib/**' --coverage.include='src/app/api/**'",
+    "test:coverage": "vitest run --coverage",
     "brand:assets": "node scripts/generate-lhy-brand-assets.mjs",
     "codex:image-runner": "node scripts/codex-image-runner.mjs",
     "lhy:codex-card-server": "node mcp/lhy-card-server.mjs"

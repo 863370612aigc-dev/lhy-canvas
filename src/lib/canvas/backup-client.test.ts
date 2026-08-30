@@ -8,6 +8,7 @@ import {
   captureBrowserCanvas,
   createCurrentCanvasManualBackup,
   createCanvasBackupApiClient,
+  latestVerifiedAutomaticBackup,
   executeCanvasRestore,
   loadStoredServerCanvasIntoEmptyBrowser,
   persistReadyCanvasWorkspace,
@@ -1052,3 +1053,96 @@ function serverChoiceAdapter(
     rehydrateVersions: vi.fn(() => log.push(`rehydrate-${loaded}`)),
   }
 }
+
+describe("choosing which backup to fall back on", () => {
+  const backup = (
+    id: string,
+    reason: "manual" | "automatic",
+    integrity: string
+  ) => ({ id, reason, integrity }) as never
+
+  it("picks the first verified automatic backup in the given order", () => {
+    // The caller supplies newest-first; this takes the first match rather than
+    // sorting again, so a caller that hands over the wrong order restores the
+    // wrong canvas.
+    expect(
+      latestVerifiedAutomaticBackup([
+        backup("newest", "automatic", "verified"),
+        backup("older", "automatic", "verified"),
+      ])
+    ).toMatchObject({ id: "newest" })
+  })
+
+  it("never falls back on a backup whose integrity did not verify", () => {
+    expect(
+      latestVerifiedAutomaticBackup([
+        backup("corrupt", "automatic", "failed"),
+        backup("good", "automatic", "verified"),
+      ])
+    ).toMatchObject({ id: "good" })
+  })
+
+  it("leaves manual backups alone", () => {
+    // Manual backups and pre-restore safety copies are the user's to choose;
+    // automatic rotation is the only pool this may pick from.
+    expect(
+      latestVerifiedAutomaticBackup([backup("manual-1", "manual", "verified")])
+    ).toBeUndefined()
+  })
+
+  it("reports nothing rather than guessing when there is no candidate", () => {
+    expect(latestVerifiedAutomaticBackup([])).toBeUndefined()
+    expect(
+      latestVerifiedAutomaticBackup([backup("a", "automatic", "unverified")])
+    ).toBeUndefined()
+  })
+})
+
+describe("scoping backup requests to a project", () => {
+  it("tags every request with the project it belongs to", async () => {
+    // Without the header the server falls back to the legacy paths, and one
+    // project's backup would land in another's directory.
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ state: null, pendingRestore: null }))
+    const client = createCanvasBackupApiClient({ fetcher, projectId: "project-a" })
+
+    await client.getState()
+
+    const [, init = {}] = fetcher.mock.calls[0]
+    expect(new Headers(init.headers).get("x-lhy-canvas-project")).toBe("project-a")
+  })
+
+  it("sends no project header for the legacy canvas", async () => {
+    // Legacy data lives at the old paths; a header would move it.
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ state: null, pendingRestore: null }))
+    const client = createCanvasBackupApiClient({ fetcher, projectId: "legacy" })
+
+    await client.getState()
+
+    const [, init = {}] = fetcher.mock.calls[0]
+    expect(new Headers(init.headers).get("x-lhy-canvas-project")).toBeNull()
+  })
+
+  it("refuses a project id that could reshape the request path", () => {
+    for (const projectId of ["../escape", "Project-A", "a/b"]) {
+      expect(() => createCanvasBackupApiClient({ projectId })).toThrow(CanvasBackupClientError)
+    }
+  })
+
+  it("lists backups through the scoped fetcher", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ backups: [{ id: "backup-1" }] }))
+    const client = createCanvasBackupApiClient({ fetcher, projectId: "project-a" })
+
+    await expect(client.listBackups()).resolves.toMatchObject([{ id: "backup-1" }])
+    const [, init = {}] = fetcher.mock.calls[0]
+    expect(new Headers(init.headers).get("x-lhy-canvas-project")).toBe("project-a")
+  })
+
+  it("surfaces a typed error instead of an opaque failure", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: "备份不存在", code: "backup-missing" }, { status: 404 })
+    )
+    const client = createCanvasBackupApiClient({ fetcher })
+
+    await expect(client.listBackups()).rejects.toBeInstanceOf(CanvasBackupClientError)
+  })
+})
