@@ -1,21 +1,5 @@
-import type { Bounds } from "./types"
+import type { Bounds, CanvasMeta, CanvasMetaValue } from "./types"
 import { findClearPlacement } from "./geometry"
-
-/**
- * A tldraw `shape.meta` value. Declared here rather than imported from
- * @tldraw/utils, which is only a transitive dependency; structural typing
- * keeps this compatible with whatever version tldraw resolves to.
- */
-export type CanvasMetaValue =
-  | boolean
-  | null
-  | string
-  | number
-  | CanvasMetaValue[]
-  | CanvasMeta
-export interface CanvasMeta {
-  [key: string]: CanvasMetaValue | undefined
-}
 
 /** Meta contract version stamped onto every node this canvas writes back. */
 export const ASUI_META_VERSION = 1

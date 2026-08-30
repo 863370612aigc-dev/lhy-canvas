@@ -160,6 +160,12 @@ import {
 import { resolveCanvasRecoveryPlan } from "@/lib/canvas/canvas-recovery-plan"
 import { resolveSelectionPanels } from "@/lib/canvas/selection-panels"
 import {
+  agentArtifactMeta,
+  matchesAgentPromptNode,
+  mergeAgentImageVersions,
+  resolveAgentBatchStatus,
+} from "@/lib/canvas-agent/canvas-commands/apply-rules"
+import {
   ASUI_META_VERSION,
   composeHolderMeta,
   resolveAdditionalVersionPlacement,
@@ -291,7 +297,7 @@ import {
   type SliceCandidate,
   type SliceRect,
 } from "@/lib/canvas-slicing/schema"
-import type { Bounds, CanvasSelection, CanvasSize, GenerationStatus, ImageVersion, ReferenceImage } from "@/lib/canvas/types"
+import type { Bounds, CanvasMeta, CanvasSelection, CanvasSize, GenerationStatus, ImageVersion, ReferenceImage } from "@/lib/canvas/types"
 import {
   runWithAutoManagedCutoutService,
   type CutoutServicePhase,
@@ -351,7 +357,7 @@ const TLDRAW_ASSET_URLS = {
   },
 }
 
-const shapeMeta = (shape?: TLShape | null) => (shape?.meta ?? {}) as Record<string, unknown>
+const shapeMeta = (shape?: TLShape | null) => (shape?.meta ?? {}) as CanvasMeta
 const isImageHolderShape = (shape?: TLShape | null) => {
   const meta = shapeMeta(shape)
   return meta.kind === "image-holder" || meta.asuiNode === "image-holder"
@@ -4792,19 +4798,12 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
             const existingPrompt = editor
               .getCurrentPageShapes()
               .find((shape) => {
-                if (
-                  shape.type !== "frame" ||
-                  !isAgentPromptShape(shape)
-                ) {
-                  return false
-                }
-                const meta = shapeMeta(shape)
-                return (
-                  meta.agentTaskId === batch.taskId &&
-                  (meta.agentPromptNodeRef === command.nodeRef ||
-                    (!meta.agentPromptNodeRef &&
-                      command.nodeRef === "professional-prompt"))
-                )
+                if (shape.type !== "frame" || !isAgentPromptShape(shape)) return false
+                return matchesAgentPromptNode({
+                  meta: shapeMeta(shape),
+                  taskId: batch.taskId,
+                  nodeRef: command.nodeRef,
+                })
               })
             const promptNodeId =
               existingPrompt?.id ?? createShapeId()
@@ -4889,26 +4888,24 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
             const holder = editor.getShape(holderId)
             const image = editor.getShape(imageId)
 
+            // Holder and image get identical provenance; either one may be
+            // the shape the user selects.
+            const artifactMeta = {
+              taskId: batch.taskId,
+              artifactId: command.artifact.id,
+            }
             if (holder) {
               editor.updateShape({
                 id: holderId,
                 type: holder.type,
-                meta: {
-                  ...holder.meta,
-                  agentTaskId: batch.taskId,
-                  agentArtifactId: command.artifact.id,
-                },
+                meta: agentArtifactMeta({ existingMeta: holder.meta, ...artifactMeta }),
               })
             }
             if (image) {
               editor.updateShape({
                 id: imageId,
                 type: image.type,
-                meta: {
-                  ...image.meta,
-                  agentTaskId: batch.taskId,
-                  agentArtifactId: command.artifact.id,
-                },
+                meta: agentArtifactMeta({ existingMeta: image.meta, ...artifactMeta }),
               })
             }
 
@@ -5143,27 +5140,15 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       }
 
       if (createdImageVersions.length > 0) {
-        setVersions((current) => {
-          const incomingIds = new Set(
-            createdImageVersions.map((version) => version.versionId)
-          )
-          return [
-            ...current.filter(
-              (version) => !incomingIds.has(version.versionId)
-            ),
-            ...createdImageVersions,
-          ]
-        })
+        setVersions((current) => mergeAgentImageVersions(current, createdImageVersions))
       }
       setDataNodeLinks(getCanvasDataNodeLinks(editor))
       setVersionNodeLinks(getVersionNodeLinks(editor))
 
-      const commandStatus =
-        resultNodeIds.length === 0
-          ? "rejected"
-          : errors.length > 0
-            ? "partial"
-            : "applied"
+      const commandStatus = resolveAgentBatchStatus({
+        resultCount: resultNodeIds.length,
+        errorCount: errors.length,
+      })
 
       return {
         batchId: batch.id,

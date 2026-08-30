@@ -1,3 +1,19 @@
+/**
+ * A tldraw `shape.meta` value. Declared here rather than imported from
+ * @tldraw/utils, which is only a transitive dependency; structural typing
+ * keeps this compatible with whatever version tldraw resolves to.
+ */
+export type CanvasMetaValue =
+  | boolean
+  | null
+  | string
+  | number
+  | CanvasMetaValue[]
+  | CanvasMeta
+export interface CanvasMeta {
+  [key: string]: CanvasMetaValue | undefined
+}
+
 export type Bounds = {
   x: number
   y: number
