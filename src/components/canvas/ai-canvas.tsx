@@ -279,9 +279,15 @@ import {
 } from "@/lib/canvas/storyboard"
 import { getSliceDisplaySize, layoutSliceResults } from "@/lib/canvas-slicing/layout"
 import {
+  buildSliceMetadata,
+  mergeSliceResultHolderIds,
+  needsTransparentCutout,
+  requiresCutoutService,
+  sliceVersionPrompt,
+} from "@/lib/canvas-slicing/export-plan"
+import {
   sliceMetadataSchema,
   type SliceCandidate,
-  type SliceMetadata,
   type SliceRect,
 } from "@/lib/canvas-slicing/schema"
 import type { Bounds, CanvasSelection, CanvasSize, GenerationStatus, ImageVersion, ReferenceImage } from "@/lib/canvas/types"
@@ -7757,11 +7763,10 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       editor.markHistoryStoppingPoint("create-image-slices")
       const sourceBounds = toBounds(sourceBoundsValue)
       let slices = croppedSlices
-      const transparentSlices = croppedSlices.filter((item) => item.candidate.cropMode === "transparent")
-      if (transparentSlices.length > 0) {
+      if (requiresCutoutService(croppedSlices.map((item) => item.candidate))) {
         slices = await runWithAutoManagedCutoutService({
           run: async () => Promise.all(croppedSlices.map(async (item) => {
-            if (item.candidate.cropMode !== "transparent") return item
+            if (!needsTransparentCutout(item.candidate)) return item
             const cutoutResponse = await fetch("/api/cutout", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -7801,7 +7806,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         const version = await persistImageVersion({
           versionId: `slice-${crypto.randomUUID()}`,
           parentVersionId: session.sourceVersionId,
-          prompt: `切图：${item.candidate.name}`,
+          prompt: sliceVersionPrompt(item.candidate),
           src: item.src,
           width: item.width,
           height: item.height,
@@ -7812,23 +7817,11 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         const { holderId, imageId } = createImageHolderWithImage(editor, version, bounds, {
           mediaInset: 0,
         })
-        const metadata: SliceMetadata = {
-          sourceHolderId: session.sourceHolderId,
-          sourceImageId: session.sourceImageId,
-          sourceVersionId: session.sourceVersionId,
-          sessionId: session.sessionId,
-          mode: session.mode ?? "manual",
-          assetType: item.candidate.assetType,
-          cropMode: item.candidate.cropMode,
-          sourceRect: {
-            x: item.candidate.x,
-            y: item.candidate.y,
-            width: item.candidate.width,
-            height: item.candidate.height,
-          },
-          sourceImageSize: { width: session.sourceWidth, height: session.sourceHeight },
+        const metadata = buildSliceMetadata({
+          source: session,
+          candidate: item.candidate,
           createdAt,
-        }
+        })
         const holder = editor.getShape<TLFrameShape>(holderId)
         const image = editor.getShape<TLImageShape>(imageId)
         if (holder) editor.updateShape({
@@ -7859,7 +7852,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
           type: "frame",
           meta: {
             ...sourceHolder.meta,
-            sliceResultHolderIds: [...new Set([...existingIds, ...resultHolderIds])],
+            sliceResultHolderIds: mergeSliceResultHolderIds(existingIds, resultHolderIds),
             latestSliceSessionId: session.sessionId,
           },
         })
