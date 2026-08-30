@@ -31,7 +31,7 @@ export type ImageGenerationSettings = Readonly<{
   count: ImageCount
 }>
 
-const imageGenerationSettingsSchema = z.object({
+export const imageGenerationSettingsSchema = z.object({
   quality: z.enum(IMAGE_QUALITY_OPTIONS),
   resolution: z.enum(IMAGE_RESOLUTION_OPTIONS),
   aspectRatio: z.enum(IMAGE_ASPECT_RATIO_OPTIONS),

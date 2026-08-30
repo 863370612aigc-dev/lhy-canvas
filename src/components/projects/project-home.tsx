@@ -58,6 +58,7 @@ export function ProjectHome() {
           <nav className="mt-10 space-y-1 text-sm text-white/65" aria-label="主页导航">
             <Link className="block rounded-lg bg-white/10 px-3 py-2 text-white" href="/">首页</Link>
             <a className="block rounded-lg px-3 py-2 hover:bg-white/10" href="#projects">项目</a>
+            <Link className="block rounded-lg px-3 py-2 hover:bg-white/10" href="/settings">设置</Link>
           </nav>
         </aside>
         <section className="min-w-0 flex-1 px-5 py-8 md:px-10 md:py-12">

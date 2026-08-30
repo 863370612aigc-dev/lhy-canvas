@@ -80,7 +80,6 @@ import {
   CanvasMainToolbar,
   CanvasMainToolbarContext,
   CanvasQuickActions,
-  readCanvasSnapModePreference,
 } from "@/components/canvas/canvas-main-toolbar"
 import { CanvasSizeFloatingBar } from "@/components/canvas/canvas-size-floating-bar"
 import {
@@ -159,6 +158,7 @@ import {
 } from "@/lib/canvas/annotation-edit-plan"
 import { resolveCanvasRecoveryPlan } from "@/lib/canvas/canvas-recovery-plan"
 import { resolveSelectionPanels } from "@/lib/canvas/selection-panels"
+import { readPreferences } from "@/lib/canvas/preferences"
 import {
   agentArtifactMeta,
   matchesAgentPromptNode,
@@ -178,7 +178,6 @@ import { convertNativeTextShapeToAiTextNode } from "@/lib/canvas/text-node-migra
 import { connectorAttraction } from "@/lib/canvas/connector-motion"
 import { installBrowserZoomGuard } from "@/lib/canvas/browser-zoom-guard"
 import {
-  DEFAULT_IMAGE_GENERATION_SETTINGS,
   imageDimensionsForSettings,
   normalizeImageGenerationSettings,
   type ImageGenerationSettings,
@@ -4014,7 +4013,9 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
   const [prompt, setPrompt] = useState("")
   const [videoPrompt, setVideoPrompt] = useState("")
   const [imageModel, setImageModel] = useState(() => readApiConfigFromSession().model)
-  const [imageGenerationSettings, setImageGenerationSettings] = useState<ImageGenerationSettings>(DEFAULT_IMAGE_GENERATION_SETTINGS)
+  const [imageGenerationSettings, setImageGenerationSettings] = useState<ImageGenerationSettings>(
+    () => readPreferences().imageDefaults
+  )
   const [videoModel, setVideoModel] = useState(() => readApiConfigFromSession().videoModel)
   const [runtimeApiConfig, setRuntimeApiConfig] = useState(() => readApiConfigFromSession())
   const [modelCatalog, setModelCatalog] = useState(() => readModelCatalogFromSession())
@@ -5453,7 +5454,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       applyAsuiCanvasTheme(editor)
       editor.user.updateUserPreferences({
         colorScheme: "dark",
-        isSnapMode: readCanvasSnapModePreference(),
+        isSnapMode: readPreferences().snapMode,
       })
       editor.updateInstanceState({ isReadonly: true })
       transitionBootState("hydrating")
@@ -6420,7 +6421,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         sizePreset: "custom",
         layoutMode: "manual",
         modelId: readApiConfigFromSession().model,
-        imageGenerationSettings: DEFAULT_IMAGE_GENERATION_SETTINGS,
+        imageGenerationSettings: readPreferences().imageDefaults,
         prompt: "",
       },
     })
