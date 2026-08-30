@@ -10,6 +10,9 @@ type CanvasGenerationStatusOverlayProps = {
   label: string
   state?: OrbState
   effect?: "orb" | "scan-light"
+  /** Stops the run. Omitted when the run cannot be stopped. */
+  onCancel?: () => void
+  cancelLabel?: string
 }
 
 export function CanvasGenerationStatusOverlay({
@@ -17,6 +20,8 @@ export function CanvasGenerationStatusOverlay({
   label,
   state = "working",
   effect = "orb",
+  onCancel,
+  cancelLabel = "取消生成",
 }: CanvasGenerationStatusOverlayProps) {
   const compact = bounds.w < 220 || bounds.h < 160
   const [paused, setPaused] = useState(false)
@@ -65,6 +70,16 @@ export function CanvasGenerationStatusOverlay({
           />
           <span>{label}</span>
         </div>
+      )}
+      {onCancel && (
+        <button
+          type="button"
+          className="canvas-generation-status-overlay__cancel"
+          onClick={onCancel}
+          aria-label={cancelLabel}
+        >
+          {cancelLabel}
+        </button>
       )}
     </div>
   )

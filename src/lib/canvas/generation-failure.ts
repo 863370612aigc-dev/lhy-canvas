@@ -21,6 +21,40 @@ export class GenerationRequestError extends Error {
   }
 }
 
+export const GENERATION_CANCELLED_MESSAGE = "已取消生成"
+
+/**
+ * A run the user stopped on purpose.
+ *
+ * This has to be answered before classification, not after: an aborted fetch
+ * rejects with wording like "aborted"/"中断", which `kindFromMessage` reads as
+ * a network fault. The user would then be told to check their connection over
+ * something they did deliberately, and the node would be left in an error
+ * state rather than simply idle.
+ */
+export function isGenerationCancellation(error: unknown): boolean {
+  if (typeof DOMException !== "undefined" && error instanceof DOMException) {
+    return error.name === "AbortError"
+  }
+  return error instanceof Error && error.name === "AbortError"
+}
+
+/**
+ * What became of a generation attempt that did not return a result: the user
+ * stopped it, or it genuinely failed.
+ */
+export type GenerationOutcome =
+  | { readonly kind: "cancelled"; readonly message: string }
+  | { readonly kind: "failed"; readonly failure: GenerationFailure }
+
+/** Decide once whether a thrown value is a cancellation or a real failure. */
+export function resolveGenerationOutcome(error: unknown): GenerationOutcome {
+  if (isGenerationCancellation(error)) {
+    return { kind: "cancelled", message: GENERATION_CANCELLED_MESSAGE }
+  }
+  return { kind: "failed", failure: classifyThrownGenerationFailure(error) }
+}
+
 /** Classify anything thrown by a generation call. */
 export function classifyThrownGenerationFailure(error: unknown): GenerationFailure {
   if (error instanceof GenerationRequestError) {

@@ -199,6 +199,7 @@ import { resolveVideoGenerationParameters } from "@/lib/canvas/video-generation-
 import {
   GenerationRequestError,
   classifyThrownGenerationFailure,
+  resolveGenerationOutcome,
 } from "@/lib/canvas/generation-failure"
 import {
   boundedAutoFocusZoom,
@@ -3068,6 +3069,7 @@ async function generateImageVersion({
   referenceImageSrcs,
   modelId,
   quality,
+  signal,
 }: {
   prompt: string
   feedback?: string
@@ -3079,6 +3081,8 @@ async function generateImageVersion({
   referenceImageSrcs?: string[]
   modelId?: string
   quality?: ImageQuality
+  /** Aborts the request when the user stops the run. */
+  signal?: AbortSignal
 }) {
   const apiConfig = readApiConfigFromSession()
 
@@ -3106,6 +3110,7 @@ async function generateImageVersion({
       height: requestSize?.height ?? bounds.h,
       quality,
     }),
+    signal,
   })
 
   const payload = (await response.json().catch(() => ({}))) as {
@@ -4666,6 +4671,32 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     if (!bounds) return
 
     setGenerationOverlay({ shapeId, bounds, label, state, effect, owner: "direct" })
+  }, [])
+
+  /**
+   * The in-flight image generation, so the user can stop it.
+   *
+   * A single ref rather than a set: the canvas runs one direct generation at a
+   * time, and the overlay that offers the cancel belongs to that one run.
+   */
+  const generationAbortRef = useRef<AbortController | null>(null)
+
+  /** Start a run, replacing any controller a previous run left behind. */
+  const beginCancellableGeneration = useCallback(() => {
+    generationAbortRef.current?.abort()
+    const controller = new AbortController()
+    generationAbortRef.current = controller
+    return controller
+  }, [])
+
+  /** Drop the controller once a run settles, so a later cancel cannot fire. */
+  const endCancellableGeneration = useCallback((controller: AbortController) => {
+    if (generationAbortRef.current === controller) generationAbortRef.current = null
+  }, [])
+
+  const cancelGeneration = useCallback(() => {
+    generationAbortRef.current?.abort()
+    generationAbortRef.current = null
   }, [])
 
   const clearGenerationOverlay = useCallback(() => {
@@ -6897,6 +6928,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     showGenerationOverlay(holderId, "正在生成图片", "shaping")
     setStatus("generating")
     setStatusDetail("")
+    const controller = beginCancellableGeneration()
     try {
       const imageBounds = toBounds(bounds)
       const effectivePrompt = promptTransfer.prompt
@@ -6913,6 +6945,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
               (image) => image.src
             ),
             modelId: imageModel,
+            signal: controller.signal,
           })
         ))
       }
@@ -6962,16 +6995,25 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       setStatus("success")
       clearGenerationOverlay()
     } catch (error) {
+      const outcome = resolveGenerationOutcome(error)
+      editor.select(holderId)
+      clearGenerationOverlay()
+      if (outcome.kind === "cancelled") {
+        setStatus("idle")
+        setStatusDetail("")
+        setToastMessage(outcome.message)
+        return
+      }
       console.error("Failed to fill image holder", error)
       const message = generationErrorMessage(error)
-      editor.select(holderId)
       setStatus("error")
       setStatusDetail(message)
       setToastMessage(message)
-      clearGenerationOverlay()
       if (options.rethrow) throw error
+    } finally {
+      endCancellableGeneration(controller)
     }
-  }, [clearGenerationOverlay, imageGenerationSettings, imageModel, imageNodeReferenceImages, prompt, referenceImages, selection, showGenerationOverlay])
+  }, [beginCancellableGeneration, clearGenerationOverlay, endCancellableGeneration, imageGenerationSettings, imageModel, imageNodeReferenceImages, prompt, referenceImages, selection, showGenerationOverlay])
 
   /**
    * Generate a new version from annotations on one image.
@@ -6993,6 +7035,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       showGenerationOverlay(sourceImageId, plan.overlayLabel, plan.overlayPhase, "scan-light")
       setStatus("editing")
       setStatusDetail("")
+      const controller = beginCancellableGeneration()
       try {
         await new Promise((resolve) => window.setTimeout(resolve, 650))
         const imageBounds = placeVersionBesideSource(editor, sourceImageId, toBounds(sourceBounds))
@@ -7048,6 +7091,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
             bounds: imageBounds,
             requestSize: resolveEditRequestSize(source, sourceBounds),
             sourceImageSrc,
+            signal: controller.signal,
           })
         )
         const { holderId, imageId } = createImageHolderWithImage(editor, version, imageBounds)
@@ -7059,16 +7103,32 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         setStatus("success")
         clearGenerationOverlay()
       } catch (error) {
+        const outcome = resolveGenerationOutcome(error)
+        clearGenerationOverlay()
+        if (outcome.kind === "cancelled") {
+          setStatus("idle")
+          setStatusDetail("")
+          setToastMessage(outcome.message)
+          return
+        }
         console.error(plan.failureLabel, error)
         const message = generationErrorMessage(error)
         setStatus("error")
         setStatusDetail(message)
         setToastMessage(message)
-        clearGenerationOverlay()
         if (options.rethrow) throw error
+      } finally {
+        endCancellableGeneration(controller)
       }
     },
-    [clearGenerationOverlay, prompt, showGenerationOverlay, versions]
+    [
+      beginCancellableGeneration,
+      clearGenerationOverlay,
+      endCancellableGeneration,
+      prompt,
+      showGenerationOverlay,
+      versions,
+    ]
   )
 
   const editFromAnnotation = useCallback(
@@ -8289,6 +8349,9 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
           label={generationOverlay.label}
           state={generationOverlay.state}
           effect={generationOverlay.effect}
+          // Only a run this canvas started directly can be stopped here; an
+          // Agent-owned run is driven by the task list and stops from there.
+          onCancel={generationOverlay.owner === "direct" ? cancelGeneration : undefined}
         />
       )}
       {nativeTextConversionAction && (

@@ -5815,3 +5815,29 @@
     transition: none;
   }
 }
+
+.canvas-generation-status-overlay__cancel {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 1;
+  padding: 4px 10px;
+  border: 1px solid rgb(255 255 255 / 0.28);
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.55);
+  color: rgb(255 255 255 / 0.92);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+.canvas-generation-status-overlay__cancel:hover {
+  background: rgb(0 0 0 / 0.72);
+  border-color: rgb(255 255 255 / 0.45);
+}
+
+.canvas-generation-status-overlay__cancel:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.8);
+  outline-offset: 2px;
+}
