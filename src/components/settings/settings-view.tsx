@@ -25,6 +25,7 @@ import {
   type CanvasPreferences,
 } from "@/lib/canvas/preferences"
 import { describeRequestScale } from "@/lib/canvas/request-scale"
+import { CommandPaletteHint } from "@/components/command-palette/command-palette-hint"
 import { UsagePanel } from "./usage-panel"
 import {
   SettingsFact,
@@ -114,6 +115,7 @@ export function SettingsView() {
           </Link>
           <span aria-hidden="true" className="h-4 w-px bg-white/15" />
           <h1 className="text-[14px] font-semibold tracking-tight">设置</h1>
+          <CommandPaletteHint className="ml-auto hidden sm:inline-flex" />
         </div>
       </header>
 
