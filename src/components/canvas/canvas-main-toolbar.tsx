@@ -14,6 +14,7 @@ import {
   ImageDownloadIcon,
   Loading03Icon,
   PencilEdit01Icon,
+  Search01Icon,
   Settings01Icon,
   SquareBottomDashedScissorsIcon,
   TextFontIcon,
@@ -35,6 +36,7 @@ import {
   formatOriginalDownloadLabel,
   type OriginalMediaDimensions,
 } from "@/lib/canvas/original-download-label"
+import { OPEN_NODE_SEARCH_EVENT } from "./canvas-node-search"
 
 const CANVAS_SNAP_MODE_STORAGE_KEY = "asui-canvas:snap-mode"
 
@@ -155,6 +157,15 @@ export function CanvasQuickActions() {
   return (
     <DefaultQuickActions>
       <DefaultQuickActionsContent />
+      <button
+        type="button"
+        className="canvas-snap-toggle"
+        aria-label="搜索画布节点"
+        title="搜索画布节点（⌘F / Ctrl F）"
+        onClick={() => window.dispatchEvent(new CustomEvent(OPEN_NODE_SEARCH_EVENT))}
+      >
+        <HugeiconsIcon icon={Search01Icon} size={16} strokeWidth={1.7} aria-hidden="true" />
+      </button>
       <button
         type="button"
         className={`canvas-snap-toggle${snapEnabled ? " is-active" : ""}`}

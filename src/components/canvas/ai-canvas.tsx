@@ -284,6 +284,12 @@ import {
   CanvasBulkExportBar,
   type BulkExportBarState,
 } from "./canvas-bulk-export-bar"
+import { CanvasNodeSearch } from "./canvas-node-search"
+import { resolveSearchJump } from "@/lib/canvas/node-search/jump"
+import type {
+  SearchableNode,
+  SearchableNodeKind,
+} from "@/lib/canvas/node-search/search"
 import {
   buildNodeModelChoices,
   resolveNodeModelId,
@@ -3499,6 +3505,62 @@ async function downloadGeneratedNodeMedia(editor: Editor, nodeId: TLShapeId) {
   const kind = shape.type === "video" ? "video" : "image"
   triggerBlobDownload(blob, downloadFileNameFor(kind, blob.type))
   return kind
+}
+
+/**
+ * The node kinds a person searches by.
+ *
+ * The canvas stores an image holder, its child image and its asset as three
+ * shapes; a search that returned all three would show the same thing three
+ * times. Only the outer node carries a kind here, so each thing on the canvas
+ * appears once.
+ */
+const SEARCHABLE_NODE_KINDS: Record<string, SearchableNodeKind> = {
+  "image-holder": "image",
+  "video-node": "video",
+  "text-node": "text",
+  "script-node": "script",
+  "agent-prompt": "text",
+}
+
+function searchableNodeText(shape: TLShape) {
+  const meta = shapeMeta(shape)
+  const fields = [meta.content, meta.prompt, (shape.props as { altText?: string }).altText]
+  for (const field of fields) {
+    if (typeof field === "string" && field.trim()) return field.trim()
+  }
+  return ""
+}
+
+/**
+ * Everything on the current page that a search can turn up.
+ *
+ * Annotations are included because "which note said that" is one of the things
+ * hardest to find by eye once a canvas is full.
+ */
+function getSearchableNodes(editor: Editor): SearchableNode[] {
+  const nodes: SearchableNode[] = []
+  for (const shape of editor.getCurrentPageShapes()) {
+    const meta = shapeMeta(shape)
+    const asuiNode = typeof meta.asuiNode === "string" ? meta.asuiNode : ""
+    const kind: SearchableNodeKind | undefined = isCanvasAnnotationShape(shape)
+      ? "annotation"
+      : SEARCHABLE_NODE_KINDS[asuiNode]
+    if (!kind) continue
+
+    const bounds = editor.getShapePageBounds(shape.id)
+    const media = findGeneratedMediaShape(editor, shape.id)
+    nodes.push({
+      nodeId: shape.id,
+      kind,
+      text: searchableNodeText(shape) || (media ? searchableNodeText(media) : ""),
+      ...(bounds ? { bounds: { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h } } : {}),
+      // Only the kinds that produce media can be "not ready"; a text node is
+      // finished the moment it has text.
+      ready: kind === "image" || kind === "video" ? Boolean(media) : true,
+    })
+  }
+  return nodes
 }
 
 /**
@@ -7999,6 +8061,42 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     }
   }, [stopSlicing])
 
+  const collectSearchableNodes = useCallback(() => {
+    const editor = editorRef.current
+    return editor ? getSearchableNodes(editor) : []
+  }, [])
+
+  /**
+   * Go to a node the search turned up.
+   *
+   * The zoom is kept where the user had it unless the node cannot fit — see
+   * `resolveSearchJump`. Selecting it as well is what makes the node obvious
+   * on arrival, since panning alone leaves it looking like any other node.
+   */
+  const jumpToSearchedNode = useCallback((nodeId: string) => {
+    const editor = editorRef.current
+    if (!editor) return
+    const shapeId = nodeId as TLShapeId
+    const pageBounds = editor.getShapePageBounds(shapeId)
+    if (!pageBounds) return
+
+    const viewport = editor.getViewportScreenBounds()
+    const jump = resolveSearchJump({
+      bounds: toBounds(pageBounds),
+      viewport: { w: viewport.w, h: viewport.h },
+      zoom: editor.getZoomLevel(),
+    })
+
+    editor.select(shapeId)
+    // `zoomToBounds` centres on the bounds for us, so `jump.center` is
+    // implicit here; what this rule decides is the zoom.
+    editor.zoomToBounds(toBounds(pageBounds), {
+      inset: 80,
+      targetZoom: jump.zoom,
+      animation: { duration: 260 },
+    })
+  }, [])
+
   const bulkExportPlan = useMemo(
     () => planBulkExport({ candidates: bulkExportCandidates }),
     [bulkExportCandidates]
@@ -8914,6 +9012,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
           onClose={() => setIsCodexTaskOpen(false)}
         />
       )}
+      <CanvasNodeSearch getNodes={collectSearchableNodes} onJump={jumpToSearchedNode} />
       {(bulkExportCandidates.length > 1 || bulkExportState !== "idle") && (
         <CanvasBulkExportBar
           plan={bulkExportPlan}

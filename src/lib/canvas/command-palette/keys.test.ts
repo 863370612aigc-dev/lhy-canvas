@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { clampSelection, isPaletteHotkey, moveSelection, resolvePaletteKey } from "./keys"
+import {
+  clampSelection,
+  isNodeSearchHotkey,
+  isPaletteHotkey,
+  moveSelection,
+  resolvePaletteKey,
+} from "./keys"
 
 describe("the opening chord", () => {
   it("accepts both ⌘K and Ctrl+K, on every platform", () => {
@@ -97,5 +103,23 @@ describe("keeping the highlight valid", () => {
     expect(clampSelection(-4, 3)).toBe(0)
     expect(clampSelection(Number.NaN, 3)).toBe(0)
     expect(clampSelection(2, 0)).toBe(0)
+  })
+})
+
+describe("the node-search chord", () => {
+  it("accepts both ⌘F and Ctrl+F", () => {
+    expect(isNodeSearchHotkey({ key: "f", metaKey: true })).toBe(true)
+    expect(isNodeSearchHotkey({ key: "F", ctrlKey: true })).toBe(true)
+  })
+
+  it("ignores a bare f, and the chord with extra modifiers", () => {
+    expect(isNodeSearchHotkey({ key: "f" })).toBe(false)
+    expect(isNodeSearchHotkey({ key: "f", metaKey: true, shiftKey: true })).toBe(false)
+  })
+
+  it("stays distinct from the palette chord", () => {
+    // Two overlays on one key would fight each other.
+    expect(isNodeSearchHotkey({ key: "k", metaKey: true })).toBe(false)
+    expect(isPaletteHotkey({ key: "f", metaKey: true })).toBe(false)
   })
 })

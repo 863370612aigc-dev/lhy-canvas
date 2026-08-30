@@ -30,6 +30,20 @@ export function isPaletteHotkey(event: PaletteKeyEvent): boolean {
 }
 
 /**
+ * The chord that opens node search on the canvas.
+ *
+ * It takes over the browser's own find, which is the right trade here: the
+ * browser can only search the DOM, and a canvas node that is scrolled out of
+ * view is not in the DOM at all, so the built-in find silently reports nothing
+ * for text that is plainly on the canvas.
+ */
+export function isNodeSearchHotkey(event: PaletteKeyEvent): boolean {
+  if (event.key.toLowerCase() !== "f") return false
+  if (event.altKey || event.shiftKey) return false
+  return Boolean(event.metaKey || event.ctrlKey)
+}
+
+/**
  * What a keypress means, given whether the palette is open.
  *
  * `Tab` is deliberately absent. Several editors run the highlighted command on
