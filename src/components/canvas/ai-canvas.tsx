@@ -271,6 +271,20 @@ import {
 import { checkReferenceUsage } from "@/lib/canvas/model-capabilities"
 import type { MediaNodeActionId } from "@/lib/canvas/media-node-actions"
 import {
+  collectExportEntries,
+  describeExportOutcome,
+} from "@/lib/canvas/bulk-export/collect"
+import { zipExportEntries } from "@/lib/canvas/bulk-export/archive"
+import {
+  planBulkExport,
+  type BulkExportCandidate,
+  type BulkExportFile,
+} from "@/lib/canvas/bulk-export/plan"
+import {
+  CanvasBulkExportBar,
+  type BulkExportBarState,
+} from "./canvas-bulk-export-bar"
+import {
   buildNodeModelChoices,
   resolveNodeModelId,
   withNodeModelId,
@@ -3487,6 +3501,67 @@ async function downloadGeneratedNodeMedia(editor: Editor, nodeId: TLShapeId) {
   return kind
 }
 
+/**
+ * Describe every selected shape for the bulk-export planner.
+ *
+ * Everything selected is described, including the shapes that cannot be
+ * exported: the planner reports those as skipped with a reason, and dropping
+ * them here would turn "12 selected, 9 exported" back into a silent nine.
+ */
+function getBulkExportCandidates(editor: Editor): BulkExportCandidate[] {
+  return editor.getSelectedShapeIds().map((shapeId) => {
+    const media = findGeneratedMediaShape(editor, shapeId)
+    const bounds = editor.getShapePageBounds(shapeId)
+    const kind = media?.type === "video" ? "video" : media?.type === "image" ? "image" : null
+    const assetId = media
+      ? (media.props as { assetId?: TLAssetId | null }).assetId ?? null
+      : null
+    const asset = assetId ? editor.getAsset(assetId) : null
+    const altText = (media?.props as { altText?: string } | undefined)?.altText
+    // Read structurally: `getAsset` can also hand back a bookmark asset,
+    // whose props carry neither of these.
+    const assetProps = asset?.props as
+      | { mimeType?: string | null; fileSize?: number }
+      | undefined
+    const fileSize = assetProps?.fileSize
+
+    return {
+      nodeId: shapeId,
+      kind,
+      // Without an asset there is nothing to read, whatever the shape claims.
+      ready: Boolean(asset),
+      ...(bounds ? { x: bounds.x, y: bounds.y } : {}),
+      ...(typeof altText === "string" && altText.trim() ? { label: altText } : {}),
+      ...(assetProps?.mimeType ? { mimeType: assetProps.mimeType } : {}),
+      ...(typeof fileSize === "number" && Number.isFinite(fileSize) ? { bytes: fileSize } : {}),
+    }
+  })
+}
+
+/**
+ * Read one node's media at the resolution it was generated at.
+ *
+ * `shouldResolveToOriginal` is what makes this the source file rather than the
+ * downscaled copy tldraw keeps for canvas rendering — the same rule the
+ * single-node download follows.
+ */
+async function readBulkExportBytes(editor: Editor, file: BulkExportFile) {
+  const shape = findGeneratedMediaShape(editor, file.nodeId as TLShapeId)
+  if (!shape || (shape.type !== "image" && shape.type !== "video")) {
+    throw new Error("这个节点已经没有可导出的结果")
+  }
+  const assetId = (shape.props as { assetId?: TLAssetId | null }).assetId
+  const asset = assetId ? editor.getAsset(assetId) : null
+  if (!asset) throw new Error("找不到这个节点的原始文件")
+
+  const url = await editor.resolveAssetUrl(asset.id, { shouldResolveToOriginal: true })
+  if (!url) throw new Error("无法解析原始文件地址")
+
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`原始文件读取失败：${response.status}`)
+  return new Uint8Array(await response.arrayBuffer())
+}
+
 function getVideoShapeSource(editor: Editor, shapeId: TLShapeId) {
   const shape = editor.getShape(shapeId)
   if (!shape || shape.type !== "video") return null
@@ -3989,6 +4064,11 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
   const [holderSize, setHolderSize] = useState<CanvasSize>(DEFAULT_HOLDER_SIZE)
   const [floatingSize, setFloatingSize] = useState<CanvasSize>(DEFAULT_HOLDER_SIZE)
   const [selectedShapeIds, setSelectedShapeIds] = useState<string[]>([])
+  const [bulkExportCandidates, setBulkExportCandidates] = useState<BulkExportCandidate[]>([])
+  const [bulkExportState, setBulkExportState] = useState<BulkExportBarState>("idle")
+  const [bulkExportProgress, setBulkExportProgress] = useState<{ done: number; total: number } | null>(null)
+  const [bulkExportOutcome, setBulkExportOutcome] = useState<string | null>(null)
+  const bulkExportAbortRef = useRef<AbortController | null>(null)
   const [agentSelectionContextKey, setAgentSelectionContextKey] = useState("")
   const [selectedAnnotationIds, setSelectedAnnotationIds] = useState<string[]>([])
   const [selectedHolderHasImage, setSelectedHolderHasImage] = useState(false)
@@ -4329,6 +4409,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     setCanvasDataNodes(getCanvasDataNodeOverlays(editor))
     setVersionNodeLinks(getVersionNodeLinks(editor))
     setSelectedShapeIds(nextSelectedShapeIds)
+    setBulkExportCandidates(getBulkExportCandidates(editor))
     setAgentSelectionContextKey(getAgentSelectionContextKey(editor))
     setSelectedAnnotationIds(
       nextSelectedShapeIds.filter((id) => {
@@ -7918,6 +7999,63 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     }
   }, [stopSlicing])
 
+  const bulkExportPlan = useMemo(
+    () => planBulkExport({ candidates: bulkExportCandidates }),
+    [bulkExportCandidates]
+  )
+
+  const cancelBulkExport = useCallback(() => {
+    bulkExportAbortRef.current?.abort()
+  }, [])
+
+  /**
+   * Read every planned file, zip it, and hand the archive to the browser.
+   *
+   * The reads are bounded and their failures collected rather than thrown, so
+   * one unreadable node costs that node and the user still gets the rest.
+   */
+  const runBulkExport = useCallback(async () => {
+    const editor = editorRef.current
+    if (!editor || bulkExportPlan.files.length === 0 || bulkExportPlan.blocked) return
+
+    const controller = new AbortController()
+    bulkExportAbortRef.current = controller
+    setBulkExportState("running")
+    setBulkExportOutcome(null)
+    setBulkExportProgress({ done: 0, total: bulkExportPlan.files.length })
+
+    try {
+      const collection = await collectExportEntries({
+        files: bulkExportPlan.files,
+        signal: controller.signal,
+        read: (file) => readBulkExportBytes(editor, file),
+        onProgress: (done, total) => setBulkExportProgress({ done, total }),
+      })
+
+      if (!collection.aborted && collection.entries.length > 0) {
+        const archive = await zipExportEntries(collection.entries)
+        triggerBlobDownload(
+          new Blob([archive as BlobPart], { type: "application/zip" }),
+          bulkExportPlan.archiveName
+        )
+      }
+      setBulkExportOutcome(describeExportOutcome(collection))
+    } catch (error) {
+      setBulkExportOutcome(
+        error instanceof Error && error.message ? `导出失败：${error.message}` : "导出失败"
+      )
+    } finally {
+      bulkExportAbortRef.current = null
+      setBulkExportProgress(null)
+      setBulkExportState("done")
+    }
+  }, [bulkExportPlan])
+
+  const dismissBulkExport = useCallback(() => {
+    setBulkExportState("idle")
+    setBulkExportOutcome(null)
+  }, [])
+
   const downloadSliceArchive = useCallback(async (sourceHolderId?: TLShapeId) => {
     const editor = editorRef.current
     if (!editor) return
@@ -8774,6 +8912,17 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
             setCodexTaskStatus("generating")
           }}
           onClose={() => setIsCodexTaskOpen(false)}
+        />
+      )}
+      {(bulkExportCandidates.length > 1 || bulkExportState !== "idle") && (
+        <CanvasBulkExportBar
+          plan={bulkExportPlan}
+          state={bulkExportState}
+          progress={bulkExportProgress}
+          outcome={bulkExportOutcome}
+          onExport={() => void runBulkExport()}
+          onCancel={cancelBulkExport}
+          onDismiss={dismissBulkExport}
         />
       )}
       <CanvasApiConfigDialog />
