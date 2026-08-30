@@ -2,6 +2,8 @@ import { z } from "zod"
 
 import { resolveProviderConfig } from "../../../../lib/server/provider-config"
 import { validateJsonSameOriginWrite } from "../../../../lib/server/request-security"
+import { createUsageRecord } from "../../../../lib/canvas/usage-record"
+import { appendUsageRecord } from "../../../../lib/server/usage-ledger"
 import { generateTextBrief } from "../../../../lib/text-generation/brief"
 
 const generateTextRequestSchema = z.object({
@@ -28,8 +30,13 @@ export async function POST(request: Request) {
 
   const provider = resolveProviderConfig("text")
   if (!provider || !provider.secret) {
+    await appendUsageRecord(
+      createUsageRecord({ modality: "text", outcome: "rejected", model: parsed.data.model })
+    )
     return Response.json({ error: "文本模型未配置，请先在设置中填写文本 Provider" }, { status: 400 })
   }
+
+  const model = parsed.data.model?.trim() || provider.model
 
   try {
     const content = await generateTextBrief(
@@ -42,13 +49,29 @@ export async function POST(request: Request) {
         baseUrl: provider.baseUrl,
         apiKey: provider.secret,
         // The node may pin a model; the provider's default is the fallback.
-        model: parsed.data.model?.trim() || provider.model,
+        model,
         ...(provider.projectId ? { projectId: provider.projectId } : {}),
         ...(provider.location ? { location: provider.location } : {}),
       }
     )
+    await appendUsageRecord(
+      createUsageRecord({
+        modality: "text",
+        outcome: "succeeded",
+        model,
+        provider: provider.protocol,
+      })
+    )
     return Response.json({ content })
   } catch (error) {
+    await appendUsageRecord(
+      createUsageRecord({
+        modality: "text",
+        outcome: "failed",
+        model,
+        provider: provider.protocol,
+      })
+    )
     return Response.json(
       { error: error instanceof Error ? error.message : "文本生成失败" },
       { status: 502 }

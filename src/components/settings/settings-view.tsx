@@ -16,13 +16,16 @@ import {
 import {
   AGENT_SIDEBAR_MAX_WIDTH,
   AGENT_SIDEBAR_MIN_WIDTH,
+  USAGE_DAILY_IMAGE_CAP_MAX,
   getPreferencesServerSnapshot,
   getPreferencesSnapshot,
+  normalizeUsageDailyImageCap,
   subscribePreferences,
   writePreference,
   type CanvasPreferences,
 } from "@/lib/canvas/preferences"
 import { describeRequestScale } from "@/lib/canvas/request-scale"
+import { UsagePanel } from "./usage-panel"
 import {
   SettingsFact,
   SettingsGroup,
@@ -34,6 +37,7 @@ import {
 const SECTIONS = [
   { id: "canvas", label: "画布" },
   { id: "generation", label: "生成默认值" },
+  { id: "usage", label: "用量" },
   { id: "agent", label: "Agent" },
   { id: "connections", label: "连接与模型" },
   { id: "storage", label: "存储与备份" },
@@ -231,6 +235,43 @@ export function SettingsView() {
                 control={<SettingsFact value={scale.summary} />}
               />
             </SettingsGroup>
+          </div>
+
+          <div id="usage" className="scroll-mt-24">
+            <SettingsGroup
+              title="用量"
+              description="每一次发往模型服务的生成请求都会在本机留下一行记录。台账不会离开这台机器。"
+            >
+              <SettingsRow
+                label="每日图片提醒"
+                htmlFor="settings-usage-cap"
+                description="今天生成的图片超过这个数量时，下方进度条会变色提醒。填 0 表示不提醒。"
+                control={
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="settings-usage-cap"
+                      type="number"
+                      min={0}
+                      max={USAGE_DAILY_IMAGE_CAP_MAX}
+                      step={10}
+                      value={preferences.usageDailyImageCap}
+                      aria-label="每日图片提醒阈值"
+                      onChange={(event) =>
+                        update(
+                          "usageDailyImageCap",
+                          normalizeUsageDailyImageCap(event.target.value)
+                        )
+                      }
+                      className="h-8 w-24 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 text-[13px] text-white/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
+                    />
+                    <SettingsFact value="张 / 天" />
+                  </div>
+                }
+              />
+            </SettingsGroup>
+            <div className="-mt-6 mb-10">
+              <UsagePanel dailyImageCap={preferences.usageDailyImageCap} />
+            </div>
           </div>
 
           <div id="agent" className="scroll-mt-24">

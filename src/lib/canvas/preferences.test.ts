@@ -6,7 +6,9 @@ import {
   AGENT_SIDEBAR_MIN_WIDTH,
   DEFAULT_PREFERENCES,
   PREFERENCE_KEYS,
+  USAGE_DAILY_IMAGE_CAP_MAX,
   normalizeAgentSidebarWidth,
+  normalizeUsageDailyImageCap,
   parsePreferences,
   serializePreference,
 } from "./preferences"
@@ -121,5 +123,30 @@ describe("serializing preferences", () => {
     } as const
     const written = serializePreference("imageDefaults", value)
     expect(parsePreferences({ imageDefaults: written }).imageDefaults).toEqual(value)
+  })
+})
+
+describe("the daily image cap", () => {
+  it("is off until the user sets one", () => {
+    expect(parsePreferences({}).usageDailyImageCap).toBe(0)
+  })
+
+  it("reads back a stored cap", () => {
+    expect(parsePreferences({ usageDailyImageCap: "120" }).usageDailyImageCap).toBe(120)
+  })
+
+  it("keeps a hand-edited value inside something usable", () => {
+    // The cap is typed into a number field and also lives in storage anyone
+    // can edit; a negative or fractional cap must not reach the progress bar.
+    expect(normalizeUsageDailyImageCap("-40")).toBe(0)
+    expect(normalizeUsageDailyImageCap("12.9")).toBe(12)
+    expect(normalizeUsageDailyImageCap("999999")).toBe(USAGE_DAILY_IMAGE_CAP_MAX)
+    expect(normalizeUsageDailyImageCap("abc")).toBe(0)
+  })
+
+  it("loses only the cap when the cap is nonsense", () => {
+    const preferences = parsePreferences({ usageDailyImageCap: "abc", snapMode: "false" })
+    expect(preferences.usageDailyImageCap).toBe(0)
+    expect(preferences.snapMode).toBe(false)
   })
 })

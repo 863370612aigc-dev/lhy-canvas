@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: ["./vitest.setup.ts"],
     coverage: {
       provider: "v8",
       // Components are exercised through their own tests; the numbers that

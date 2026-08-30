@@ -16,6 +16,9 @@ vi.mock("next/link", () => ({
 beforeEach(() => {
   window.localStorage.clear()
   invalidatePreferencesSnapshot()
+  // The usage panel reads the ledger from the local server, which no test
+  // here is about.
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ records: [] })))
   // jsdom ships neither of these; the page observes scroll position only to
   // highlight the current section.
   vi.stubGlobal(
@@ -29,6 +32,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   window.localStorage.clear()
   invalidatePreferencesSnapshot()
 })

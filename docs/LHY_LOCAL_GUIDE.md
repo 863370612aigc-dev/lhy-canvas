@@ -23,7 +23,7 @@
 | `.asui-codex/` | 磁盘目录 | 已存的 Codex 任务队列找不到 |
 | `z.literal("asui-canvas-agent")` | 每个任务文件里的 `source` 字段 | 已存任务通不过 schema 校验 |
 | `z.literal("asui-canvas")` | Codex 任务文件的 `source` 字段 | 已存 Codex 任务通不过 schema 校验 |
-| `asui-canvas:snap-mode` 等 | localStorage 键（吸附模式、Agent 侧栏宽度与执行模式） | 用户的界面偏好被重置 |
+| `asui-canvas:snap-mode` 等 | localStorage 键（吸附模式、Agent 侧栏宽度与执行模式、图片默认值、每日图片提醒阈值） | 用户的界面偏好被重置 |
 | `ASUI_AGENT_ROOT_DIR` 等环境变量 | 本机环境 | 已设置的覆盖静默失效，路径落到默认位置 |
 
 真要改，得先写迁移：读旧键 → 写新键 → 保留回退，并覆盖"旧数据在新版本里打开"的测试。属于独立任务，不是改名能顺带做的。

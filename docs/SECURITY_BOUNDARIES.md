@@ -101,6 +101,18 @@ Key 不写入 `.asui-agent/`、不写入画布文件、不进备份包。
 校验后才用于拼路径。备份路由的项目作用域来自 `x-lhy-canvas-project` 头，非法值返回
 400 而不是落到默认路径。
 
+### 2.7 用量台账只记数量
+
+`data/usage/YYYY-MM.ndjson` 每行只有：时间、模态、模型名、结果、单位、数量，
+外加可选的 provider 协议名与尺寸串。**没有提示词、没有图像、没有 Key。**
+
+这不是靠自觉：`usageRecordSchema` 是 `.strict()` 的，多一个字段就整行作废；
+`createUsageRecord()` 也不接受提示词参数——想把提示词写进去得先改 schema，
+而改 schema 会让 `usage-record.test.ts` 红。
+
+台账不进备份包（`project-scope.ts` 明确把 `usage` 排除在项目作用域之外），
+也不随项目导出。
+
 ## 3. 已知未覆盖
 
 **明确记下来，免得被误认为已处理：**

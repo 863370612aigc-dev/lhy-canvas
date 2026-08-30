@@ -18,6 +18,7 @@ export const PREFERENCE_KEYS = {
   agentExecutionMode: "asui-canvas:agent-execution-mode",
   agentSidebarWidth: "asui-canvas:agent-sidebar-width",
   imageDefaults: "asui-canvas:image-generation-defaults",
+  usageDailyImageCap: "asui-canvas:usage-daily-image-cap",
 } as const
 
 /** Fired after any preference is written, so open canvases can re-read. */
@@ -37,6 +38,8 @@ export type CanvasPreferences = {
   readonly agentSidebarWidth: number
   /** Starting settings for a newly created image node. */
   readonly imageDefaults: ImageGenerationSettings
+  /** Images per day before the usage page warns. Zero means no cap. */
+  readonly usageDailyImageCap: number
 }
 
 export const DEFAULT_PREFERENCES: CanvasPreferences = Object.freeze({
@@ -44,7 +47,20 @@ export const DEFAULT_PREFERENCES: CanvasPreferences = Object.freeze({
   agentExecutionMode: "confirm",
   agentSidebarWidth: 380,
   imageDefaults: DEFAULT_IMAGE_GENERATION_SETTINGS,
+  // Off by default: a cap the user did not choose would fire on an ordinary
+  // day's work and teach them to ignore the warning.
+  usageDailyImageCap: 0,
 })
+
+export const USAGE_DAILY_IMAGE_CAP_MAX = 10_000
+
+/** Whole images, never negative, never past the ceiling. */
+export function normalizeUsageDailyImageCap(value: unknown): number {
+  const parsed =
+    typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10)
+  if (!Number.isFinite(parsed)) return DEFAULT_PREFERENCES.usageDailyImageCap
+  return Math.min(USAGE_DAILY_IMAGE_CAP_MAX, Math.max(0, Math.trunc(parsed)))
+}
 
 /**
  * Clamp a stored sidebar width into something usable.
@@ -94,6 +110,10 @@ export function parsePreferences(
         ? DEFAULT_PREFERENCES.agentSidebarWidth
         : normalizeAgentSidebarWidth(stored.agentSidebarWidth, viewportWidth),
     imageDefaults: imageDefaults.success ? imageDefaults.data : DEFAULT_PREFERENCES.imageDefaults,
+    usageDailyImageCap:
+      stored.usageDailyImageCap == null
+        ? DEFAULT_PREFERENCES.usageDailyImageCap
+        : normalizeUsageDailyImageCap(stored.usageDailyImageCap),
   }
 }
 
@@ -122,6 +142,7 @@ function readRaw(): Partial<Record<keyof CanvasPreferences, string | null>> {
       agentExecutionMode: window.localStorage.getItem(PREFERENCE_KEYS.agentExecutionMode),
       agentSidebarWidth: window.localStorage.getItem(PREFERENCE_KEYS.agentSidebarWidth),
       imageDefaults: window.localStorage.getItem(PREFERENCE_KEYS.imageDefaults),
+      usageDailyImageCap: window.localStorage.getItem(PREFERENCE_KEYS.usageDailyImageCap),
     }
   } catch {
     // Private windows and blocked site data both land here; defaults apply.

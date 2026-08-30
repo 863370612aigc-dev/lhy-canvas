@@ -23,6 +23,7 @@ export type UserDataArea =
   | "backup"
   | "journal"
   | "staging"
+  | "usage"
 
 export type UserDataRootOptions = {
   dataRoot?: string
@@ -52,6 +53,7 @@ const AREA_PARTS: Record<UserDataArea, readonly string[]> = {
   backup: ["backups"],
   journal: ["data", "journals"],
   staging: ["data", "staging"],
+  usage: ["data", "usage"],
 }
 
 function normalizedPath(path: string) {
