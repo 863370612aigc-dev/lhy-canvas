@@ -47,6 +47,24 @@ describe("usage route", () => {
     expect(payload.records).toEqual([record])
   })
 
+  it("defaults to two months when the parameter is absent", async () => {
+    // `Number(null)` is 0 and finite, so a plain isFinite check would clamp the
+    // default to one month and make the trend strip stop at the 1st.
+    const dataRoot = await useRoot()
+    const now = new Date()
+    const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15))
+    await appendUsageRecord(
+      createUsageRecord({ modality: "image", outcome: "succeeded", at: lastMonth }),
+      { dataRoot }
+    )
+
+    const payload = (await (await GET(new Request("http://localhost/api/usage"))).json()) as {
+      records: unknown[]
+    }
+
+    expect(payload.records).toHaveLength(1)
+  })
+
   it("bounds how far back a caller may ask", async () => {
     // An unbounded `months` would let one request read every file in the
     // directory, which is unbounded work for a page that shows two weeks.

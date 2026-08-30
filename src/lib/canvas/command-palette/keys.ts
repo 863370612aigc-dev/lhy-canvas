@@ -13,6 +13,8 @@ export type PaletteKeyEvent = {
   readonly ctrlKey?: boolean
   readonly altKey?: boolean
   readonly shiftKey?: boolean
+  /** True while an IME is composing text from the keystrokes. */
+  readonly isComposing?: boolean
 }
 
 /**
@@ -24,6 +26,7 @@ export type PaletteKeyEvent = {
  * to find out which half of that guess applies to them.
  */
 export function isPaletteHotkey(event: PaletteKeyEvent): boolean {
+  if (event.isComposing) return false
   if (event.key.toLowerCase() !== "k") return false
   if (event.altKey || event.shiftKey) return false
   return Boolean(event.metaKey || event.ctrlKey)
@@ -38,6 +41,9 @@ export function isPaletteHotkey(event: PaletteKeyEvent): boolean {
  * for text that is plainly on the canvas.
  */
 export function isNodeSearchHotkey(event: PaletteKeyEvent): boolean {
+  // An IME may report a composing keystroke as any key; nothing pressed mid
+  // composition is meant for us.
+  if (event.isComposing) return false
   if (event.key.toLowerCase() !== "f") return false
   if (event.altKey || event.shiftKey) return false
   return Boolean(event.metaKey || event.ctrlKey)
@@ -45,6 +51,12 @@ export function isNodeSearchHotkey(event: PaletteKeyEvent): boolean {
 
 /**
  * What a keypress means, given whether the palette is open.
+ *
+ * Nothing at all while an IME is composing. Typing Chinese means pressing
+ * ArrowDown to walk the candidate list and Enter to commit a candidate — the
+ * exact keys this function otherwise claims. Acting on them would move the
+ * highlight and run whatever it landed on while the user was still typing the
+ * search term, which is the worst possible time to run a command.
  *
  * `Tab` is deliberately absent. Several editors run the highlighted command on
  * Tab, which surprises anyone who pressed it expecting to move focus, and the
@@ -55,6 +67,7 @@ export function resolvePaletteKey(
   event: PaletteKeyEvent,
   options: { readonly open: boolean }
 ): PaletteKeyAction | null {
+  if (event.isComposing) return null
   if (isPaletteHotkey(event)) return options.open ? "close" : "open"
   if (!options.open) return null
 

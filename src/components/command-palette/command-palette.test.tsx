@@ -214,3 +214,33 @@ describe("when the project list cannot be read", () => {
     expect(await screen.findByText("打开设置 · 用量")).toBeTruthy()
   })
 })
+
+describe("while a Chinese IME is composing", () => {
+  it("leaves Enter and the arrows to the candidate list", async () => {
+    // Typing 中文 means ArrowDown to walk the IME's candidates and Enter to
+    // commit one. Acting on those would run whatever the highlight happened to
+    // be sitting on while the user was still typing the search term.
+    const user = await openPalette()
+    await user.keyboard("用量")
+    const before = screen.getAllByRole("option")[0]?.getAttribute("aria-selected")
+
+    for (const key of ["ArrowDown", "Enter"]) {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true })
+      )
+    }
+
+    expect(push).not.toHaveBeenCalled()
+    expect(screen.getAllByRole("option")[0]?.getAttribute("aria-selected")).toBe(before)
+    expect(screen.getByRole("dialog")).toBeTruthy()
+  })
+
+  it("acts on the same keys once composition has ended", async () => {
+    const user = await openPalette()
+    await user.keyboard("用量")
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", isComposing: false, bubbles: true })
+    )
+    expect(push).toHaveBeenCalledWith("/settings#usage")
+  })
+})

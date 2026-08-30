@@ -19,10 +19,12 @@ describe("sharing one request's disk reads", () => {
     expect(results).toEqual(["document", "document", "document"])
   })
 
-  it("keeps the context and the skill apart", () => {
+  it("keeps the context and the skill apart", async () => {
+    // The same key in both stores must not collide: a task's id appears in
+    // both, so one shared map would hand the skill back as the context.
     const cache = createTaskResourceCache<string, string>()
-    expect(cache.context("k", async () => "context")).resolves.toBe("context")
-    expect(cache.skill("k", async () => "skill")).resolves.toBe("skill")
+    await expect(cache.context("k", async () => "context")).resolves.toBe("context")
+    await expect(cache.skill("k", async () => "skill")).resolves.toBe("skill")
   })
 
   it("reads again for a different identifier", async () => {

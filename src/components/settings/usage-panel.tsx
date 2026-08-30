@@ -216,10 +216,14 @@ export function UsagePanel({ dailyImageCap }: { readonly dailyImageCap: number }
                 <div className="flex h-16 w-full items-end justify-center">
                   <div
                     title={`${day.date}：图片 ${formatNumber(day.images)} 张 · 视频 ${formatNumber(day.videoSeconds)} 秒 · 文本 ${formatNumber(day.textRequests)} 次`}
-                    style={{ height: `${height}%` }}
+                    // A quiet day still draws a hairline. An empty column would
+                    // read as missing data rather than as a day with no work,
+                    // so the height is set here rather than by a class an
+                    // inline style would override.
+                    style={height === 0 ? { height: "1px" } : { height: `${height}%` }}
                     className={`w-full rounded-[3px] ${
                       height === 0
-                        ? "h-px bg-white/[0.08]"
+                        ? "bg-white/[0.08]"
                         : day.failed > 0
                           ? "bg-amber-300/70"
                           : "bg-[var(--primary)]/70"

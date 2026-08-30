@@ -139,6 +139,49 @@ describe("the video route's ledger lines", () => {
     ])
   })
 
+  it("files a failure under the model that would have been billed", async () => {
+    // The browser sends no model when the server holds one. Logging its raw
+    // input would file every such failure under "unknown" and split that
+    // model's row in the usage table in two.
+    setProviderConfig("video", {
+      protocol: "openai-compatible",
+      baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+      model: "doubao-seedance-2-0-260128",
+      secret: "secret",
+    })
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("network down"))
+
+    await generateVideo(post("videos/generate", { action: "create", prompt: "镜头推进" }))
+
+    expect(await ledger()).toEqual([
+      expect.objectContaining({
+        modality: "video",
+        outcome: "failed",
+        model: "doubao-seedance-2-0-260128",
+        provider: "ark-seedance",
+      }),
+    ])
+  })
+
+  it("writes exactly one line per request, never a success and a failure both", async () => {
+    // The success line is written only once the response is known to be
+    // shippable; anything that throws after the provider answered must leave
+    // one line, not two contradictory ones.
+    setProviderConfig("video", {
+      protocol: "openai-compatible",
+      baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+      model: "doubao-seedance-2-0-260128",
+      secret: "secret",
+    })
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("network down"))
+
+    await generateVideo(post("videos/generate", { action: "create", prompt: "镜头推进" }))
+
+    const records = await ledger()
+    expect(records).toHaveLength(1)
+    expect(records.filter((entry) => entry.outcome === "succeeded")).toEqual([])
+  })
+
   it("does not bill a job twice for being collected", async () => {
     // The charge lands when the provider accepts the job. A poll is a second
     // look at one job, so counting it would multiply the reported spend by

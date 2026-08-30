@@ -26,7 +26,15 @@ const WORD_BOUNDARY = /[\s\-_/·:]/
 
 export type CommandMatch = {
   readonly score: number
-  /** Where the query sits in the label, for highlighting. Empty when it isn't there. */
+  /**
+   * Where the query sits in the label, for highlighting, **in code points** —
+   * not UTF-16 units. Null when the match was not a contiguous run in the
+   * label.
+   *
+   * Code points because every consumer of this range slices with `[...text]`
+   * to avoid cutting an emoji in half; handing them a UTF-16 index would move
+   * the underline one place left for every astral character before the match.
+   */
   readonly range: readonly [number, number] | null
 }
 
@@ -114,10 +122,15 @@ export function matchCommand(query: string, command: MatchableCommand): CommandM
 
   if (!best) return null
   const resolved: { score: number; field: CommandField; index: number } = best
-  return {
-    score: Math.round(resolved.score),
+  if (resolved.index < 0) {
     // Only a contiguous hit in the label can be highlighted honestly; a
     // subsequence spread across the string would underline nearly all of it.
-    range: resolved.index >= 0 ? [resolved.index, resolved.index + needle.length] : null,
+    return { score: Math.round(resolved.score), range: null }
+  }
+
+  const start = [...label.slice(0, resolved.index)].length
+  return {
+    score: Math.round(resolved.score),
+    range: [start, start + [...needle].length],
   }
 }

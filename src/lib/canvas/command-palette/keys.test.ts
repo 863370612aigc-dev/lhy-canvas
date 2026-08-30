@@ -123,3 +123,25 @@ describe("the node-search chord", () => {
     expect(isPaletteHotkey({ key: "f", metaKey: true })).toBe(false)
   })
 })
+
+describe("while an IME is composing", () => {
+  it("claims nothing at all", () => {
+    // Typing Chinese means ArrowDown to walk the candidate list and Enter to
+    // commit one — the exact keys this module otherwise claims. Acting on them
+    // would run a command while the user was still typing the search term.
+    for (const key of ["ArrowDown", "ArrowUp", "Enter", "Escape", "Home", "End"]) {
+      expect(resolvePaletteKey({ key, isComposing: true }, { open: true })).toBeNull()
+    }
+  })
+
+  it("resumes the moment composition ends", () => {
+    expect(resolvePaletteKey({ key: "Enter", isComposing: false }, { open: true })).toBe("run")
+    expect(resolvePaletteKey({ key: "Enter" }, { open: true })).toBe("run")
+  })
+
+  it("ignores both chords too, since a composing keystroke can report any key", () => {
+    expect(isPaletteHotkey({ key: "k", metaKey: true, isComposing: true })).toBe(false)
+    expect(isNodeSearchHotkey({ key: "f", metaKey: true, isComposing: true })).toBe(false)
+    expect(resolvePaletteKey({ key: "k", metaKey: true, isComposing: true }, { open: false })).toBeNull()
+  })
+})

@@ -19,11 +19,18 @@ const MAX_MONTHS = 12
  * round trip. The volume is small enough that the honest answer is to send the
  * lines.
  */
+const DEFAULT_MONTHS = 2
+
 export async function GET(request: Request) {
-  const requested = Number(new URL(request.url).searchParams.get("months"))
+  // `searchParams.get` returns null when the parameter is absent, and
+  // `Number(null)` is 0 — finite, so a plain `Number.isFinite` check would
+  // clamp the default to one month and quietly make the trend strip stop at
+  // the first of the month.
+  const raw = new URL(request.url).searchParams.get("months")
+  const requested = raw === null ? Number.NaN : Number(raw)
   const months = Number.isFinite(requested)
     ? Math.min(MAX_MONTHS, Math.max(1, Math.trunc(requested)))
-    : 2
+    : DEFAULT_MONTHS
 
   const records = await readUsageRecords({ months })
   void pruneUsageLedger()

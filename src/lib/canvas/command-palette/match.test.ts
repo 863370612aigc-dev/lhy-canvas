@@ -92,4 +92,19 @@ describe("highlighting", () => {
   it("reports no range for a scattered match, rather than underlining the whole label", () => {
     expect(matchCommand("ac", { label: "abc" })?.range).toBeNull()
   })
+
+  it("counts in code points, so an emoji before the match does not shift it", () => {
+    // Every consumer slices with [...text] to avoid halving an emoji; a UTF-16
+    // index would move the underline one place left per astral character.
+    const label = "🎬🎬设置"
+    const range = matchCommand("设置", { label })?.range
+    expect(range).toEqual([2, 4])
+    expect([...label].slice(range![0], range![1]).join("")).toBe("设置")
+  })
+
+  it("measures the query in code points too", () => {
+    const label = "前缀🎬🎬后缀"
+    const range = matchCommand("🎬🎬", { label })?.range
+    expect([...label].slice(range![0], range![1]).join("")).toBe("🎬🎬")
+  })
 })

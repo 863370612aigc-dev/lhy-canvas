@@ -54,15 +54,23 @@ function writeRecents(ids: readonly string[]) {
   }
 }
 
+/**
+ * Underline the part of the label the query matched.
+ *
+ * Sliced by code point, because that is the unit `matchCommand` reports the
+ * range in — and because a project name with an emoji in it would otherwise
+ * lose half a character to the cut.
+ */
 function highlight(label: string, range: readonly [number, number] | null) {
   if (!range) return label
+  const characters = [...label]
   return (
     <>
-      {label.slice(0, range[0])}
+      {characters.slice(0, range[0]).join("")}
       <mark className="bg-transparent text-white underline decoration-white/40 underline-offset-2">
-        {label.slice(range[0], range[1])}
+        {characters.slice(range[0], range[1]).join("")}
       </mark>
-      {label.slice(range[1])}
+      {characters.slice(range[1]).join("")}
     </>
   )
 }

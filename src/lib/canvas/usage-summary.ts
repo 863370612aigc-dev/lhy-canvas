@@ -23,6 +23,14 @@ export type UsageModelTotals = UsageTotals & {
   readonly billable: number
 }
 
+/**
+ * Note on `byModel`: it covers **this month only**, the same window as
+ * `month`. The ledger is read two months deep so the first of the month still
+ * has recent history to draw a trend from, and counting all of it here would
+ * report August's totals under a "this month" heading for the whole of
+ * September.
+ */
+
 export type UsageDay = {
   /** `YYYY-MM-DD` in the reader's own calendar. */
   readonly date: string
@@ -126,16 +134,18 @@ export function summarizeUsage(
     if (!dayKey) continue
     if (!latestAt || record.at > latestAt) latestAt = record.at
     if (dayKey === todayKey) today = accumulate(today, record)
-    if (dayKey.startsWith(monthKey)) month = accumulate(month, record)
+    if (dayKey.startsWith(monthKey)) {
+      month = accumulate(month, record)
 
-    const modelKey = `${record.modality}:${record.model}`
-    const entry = perModel.get(modelKey) ?? {
-      modality: record.modality,
-      model: record.model,
-      totals: EMPTY,
+      const modelKey = `${record.modality}:${record.model}`
+      const entry = perModel.get(modelKey) ?? {
+        modality: record.modality,
+        model: record.model,
+        totals: EMPTY,
+      }
+      entry.totals = accumulate(entry.totals, record)
+      perModel.set(modelKey, entry)
     }
-    entry.totals = accumulate(entry.totals, record)
-    perModel.set(modelKey, entry)
 
     const billable = record.outcome === "rejected" ? 0 : record.quantity
     const day = perDay.get(dayKey) ?? {

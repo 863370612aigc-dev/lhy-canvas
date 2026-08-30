@@ -115,6 +115,33 @@ describe("per-model breakdown", () => {
     expect(summary.byModel[0]).toMatchObject({ model: "heavy", billable: 2 })
   })
 
+  it("covers this month only, matching the heading it sits under", () => {
+    // The ledger is read two months deep so the 1st still has a trend to draw;
+    // counting all of it here would report last month's totals under a "this
+    // month" heading for the whole of this one.
+    const summary = summarizeUsage(
+      [
+        record({ model: "last-month", at: new Date("2026-02-20T02:00:00.000Z") }),
+        record({ model: "this-month" }),
+      ],
+      { now: NOW }
+    )
+    expect(summary.byModel.map((entry) => entry.model)).toEqual(["this-month"])
+  })
+
+  it("agrees with the month total it sits beside", () => {
+    const summary = summarizeUsage(
+      [
+        record({ model: "a", at: new Date("2026-02-20T02:00:00.000Z") }),
+        record({ model: "a" }),
+        record({ model: "b" }),
+      ],
+      { now: NOW }
+    )
+    const billable = summary.byModel.reduce((sum, entry) => sum + entry.billable, 0)
+    expect(billable).toBe(summary.month.images)
+  })
+
   it("orders ties by name so the list does not reshuffle between reads", () => {
     const summary = summarizeUsage([record({ model: "b" }), record({ model: "a" })], { now: NOW })
     expect(summary.byModel.map((entry) => entry.model)).toEqual(["a", "b"])

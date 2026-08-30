@@ -105,6 +105,12 @@ export async function POST(request: Request) {
   }
   const input = parsed.data
   const action = input.action ?? "generate"
+  // Captured as the request resolves them, so the failure path can name the
+  // same model and provider the success path would have. Logging the browser's
+  // raw input instead files every failure on a server-configured model under
+  // "unknown", which splits that model's row in the usage table in two.
+  let billedModel = input.videoModel
+  let billedProvider: string | undefined
   try {
     const serverConfig = action === "poll" && input.taskId
       ? videoTaskBindings.get(input.taskId) ?? resolveProviderConfig("video")
@@ -116,6 +122,8 @@ export async function POST(request: Request) {
       videoModel: action === "poll" ? serverConfig?.model : input.videoModel?.trim() || serverConfig?.model,
     }
     const provider = resolveVideoGenerationProvider(body)
+    billedModel = body.videoModel
+    billedProvider = provider.id
 
     if (action === "create") {
       if (!provider.createTask) {
@@ -173,6 +181,11 @@ export async function POST(request: Request) {
     const video = await persistVideoGenerationResult(
       await provider.generate(body)
     )
+    // Recorded only once the response is known to be shippable: `toPublicVideo`
+    // throws on a provider payload that leaked the key, and that throw lands in
+    // the catch below, which would file a second, contradictory line for the
+    // same generation.
+    const publicVideo = toPublicVideo(video, serverConfig?.secret ?? "")
     await appendUsageRecord(
       createUsageRecord({
         modality: "video",
@@ -184,7 +197,7 @@ export async function POST(request: Request) {
       })
     )
     return Response.json({
-      video: toPublicVideo(video, serverConfig?.secret ?? ""),
+      video: publicVideo,
       provider: {
         id: provider.id,
         label: provider.label,
@@ -199,7 +212,8 @@ export async function POST(request: Request) {
         createUsageRecord({
           modality: "video",
           outcome: "failed",
-          model: input.videoModel,
+          model: billedModel,
+          ...(billedProvider ? { provider: billedProvider } : {}),
           quantity: input.durationSeconds,
           detail: input.resolution,
         })
