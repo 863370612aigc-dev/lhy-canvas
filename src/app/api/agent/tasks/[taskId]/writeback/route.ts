@@ -9,6 +9,7 @@ import {
 } from "../../../../../../lib/canvas-agent/task-operations"
 import { AgentTaskNotFoundError } from "../../../../../../lib/canvas-agent/task-store"
 import { agentProjectIdSchema } from "../../../../../../lib/canvas-agent/task-schema"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -23,6 +24,9 @@ function unavailable() {
 const requestSchema = z.object({ projectId: agentProjectIdSchema }).passthrough()
 
 export async function POST(request: Request, context: RouteContext) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   if (!isCanvasAgentEnabled()) {
     return unavailable()
   }

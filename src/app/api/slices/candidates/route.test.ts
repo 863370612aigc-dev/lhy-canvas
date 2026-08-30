@@ -37,6 +37,7 @@ describe("POST /api/slices/candidates", () => {
 
     const response = await POST(new Request("http://localhost/api/slices/candidates", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sourceImageSrc: "data:image/png;base64,AA==",
         width: 360,
@@ -84,6 +85,7 @@ describe("POST /api/slices/candidates", () => {
 
     const response = await POST(new Request("http://localhost/api/slices/candidates", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sourceImageSrc: "data:image/png;base64,AA==",
         width: 360,
@@ -134,6 +136,7 @@ describe("POST /api/slices/candidates", () => {
 
     const response = await POST(new Request("http://localhost/api/slices/candidates", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sourceImageSrc: stored.url,
         width: 8,
@@ -177,6 +180,7 @@ describe("POST /api/slices/candidates", () => {
     const requestFor = (sourceImageSrc: string) =>
       new Request("http://localhost/api/slices/candidates", {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           sourceImageSrc,
           width: 8,
@@ -200,6 +204,7 @@ describe("POST /api/slices/candidates", () => {
     const dataRoot = await createBrokenAssetDataRoot("candidates-broken")
     const response = await POST(new Request("http://localhost/api/slices/candidates", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sourceImageSrc: "/canvas-assets/missing.png",
         width: 8,

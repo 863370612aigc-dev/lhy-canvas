@@ -10,6 +10,7 @@ import { agentProjectIdSchema } from "../../../../lib/canvas-agent/task-schema"
 import {
   createStoredAgentTask,
 } from "../../../../lib/canvas-agent/task-store"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -65,6 +66,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   if (!isCanvasAgentEnabled()) {
     return unavailable()
   }

@@ -7,6 +7,7 @@ import { promisify } from "node:util"
 import { z } from "zod"
 
 import { readCanvasAssetUrl } from "../../../lib/canvas/asset-storage"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -174,6 +175,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   try {
     const input = requestSchema.parse(await request.json())
     if (input.action === "choose") {

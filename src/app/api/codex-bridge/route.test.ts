@@ -40,6 +40,7 @@ afterEach(async () => {
 const createRequest = (body: unknown) =>
   new Request("http://localhost/api/codex-bridge", {
     method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   })
 

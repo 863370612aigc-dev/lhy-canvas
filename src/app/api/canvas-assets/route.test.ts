@@ -50,6 +50,7 @@ async function postVersion(imageVersion: ImageVersion) {
   return POST(
     new Request("http://localhost/api/canvas-assets", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ version: imageVersion }),
     })
   )
@@ -108,6 +109,7 @@ describe("POST /api/canvas-assets", () => {
     const response = await POST(
       new Request("http://localhost/api/canvas-assets", {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({}),
       })
     )
@@ -120,7 +122,10 @@ describe("POST /api/canvas-assets", () => {
     const response = await POST(
       new Request("http://localhost/api/canvas-assets", {
         method: "POST",
-        headers: { "content-length": String(49 * 1024 * 1024) },
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(49 * 1024 * 1024),
+        },
         body: JSON.stringify({ version: version("too-large") }),
       })
     )

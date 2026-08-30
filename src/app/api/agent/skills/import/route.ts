@@ -7,6 +7,7 @@ import {
   importSkill,
   registerLocalSkill,
 } from "../../../../../lib/canvas-agent/skills/registry"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -16,6 +17,9 @@ const requestSchema = z.object({
 })
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   if (!isCanvasAgentEnabled()) {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
   }

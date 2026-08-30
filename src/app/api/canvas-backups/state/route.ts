@@ -19,6 +19,7 @@ import {
   jsonResponse,
   readJsonRequest,
 } from "../_shared"
+import { validateSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -97,6 +98,9 @@ export async function GET(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const rejected = validateSameOriginWrite(request)
+  if (rejected) return rejected
+
   return canvasBackupRoute(request, async (options) => {
     const input = stateRequestSchema.parse(
       await readJsonRequest(request, MAX_STATE_REQUEST_BYTES)

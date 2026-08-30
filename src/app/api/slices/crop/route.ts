@@ -5,6 +5,7 @@ import { z } from "zod"
 import { readCanvasAssetUrl } from "../../../../lib/canvas/asset-storage"
 
 import { sliceCandidateSchema } from "../../../../lib/canvas-slicing/schema"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -48,6 +49,9 @@ async function sourceBuffer(src: string) {
 }
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   try {
     const input = requestSchema.parse(await request.json())
     const buffer = await sourceBuffer(input.sourceImageSrc)

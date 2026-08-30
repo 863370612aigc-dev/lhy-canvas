@@ -42,6 +42,7 @@ describe("POST /api/slices/crop", () => {
     }).png().toBuffer()
     const response = await POST(new Request("http://localhost/api/slices/crop", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sourceImageSrc: `data:image/png;base64,${source.toString("base64")}`,
         candidates: [candidate],
@@ -69,6 +70,7 @@ describe("POST /api/slices/crop", () => {
 
     const response = await POST(new Request("http://localhost/api/slices/crop", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ sourceImageSrc: stored.url, candidates: [candidate] }),
     }))
 
@@ -94,6 +96,7 @@ describe("POST /api/slices/crop", () => {
     const requestFor = (sourceImageSrc: string) =>
       new Request("http://localhost/api/slices/crop", {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ sourceImageSrc, candidates: [candidate] }),
       })
 
@@ -114,6 +117,7 @@ describe("POST /api/slices/crop", () => {
     const dataRoot = await createBrokenAssetDataRoot("crop-broken")
     const response = await POST(new Request("http://localhost/api/slices/crop", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         sourceImageSrc: "/canvas-assets/missing.png",
         candidates: [candidate],

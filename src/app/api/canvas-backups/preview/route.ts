@@ -12,6 +12,7 @@ import {
   readJsonRequest,
   readRequestBytes,
 } from "../_shared"
+import { validateSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -33,6 +34,9 @@ const multipartFieldsSchema = z
   .strict()
 
 export async function POST(request: Request) {
+  const rejected = validateSameOriginWrite(request)
+  if (rejected) return rejected
+
   return canvasBackupRoute(request, async (options) => {
     const contentType = request.headers.get("content-type") ?? ""
     const mediaType = contentType.split(";", 1)[0].trim().toLowerCase()

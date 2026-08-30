@@ -8,6 +8,7 @@ import {
   normalizeSliceCandidates,
 } from "../../../../lib/canvas-slicing/candidates"
 import { detectWithOmniParser, formatOmniParserHints } from "../../../../lib/canvas-slicing/omniparser"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -74,6 +75,9 @@ function parseJson(value: string) {
 }
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   try {
     const input = requestSchema.parse(await request.json())
     const imageUrl = await resolveImageSource(input.sourceImageSrc)

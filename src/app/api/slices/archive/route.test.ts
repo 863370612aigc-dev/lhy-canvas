@@ -27,6 +27,7 @@ describe("POST /api/slices/archive", () => {
     const pixel = "data:image/png;base64,iVBORw0KGgo="
     const response = await POST(new Request("http://localhost/api/slices/archive", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         archiveName: "screen-assets",
         original: { name: "screen.png", src: pixel },
@@ -59,6 +60,7 @@ describe("POST /api/slices/archive", () => {
 
     const response = await POST(new Request("http://localhost/api/slices/archive", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         archiveName: "private-assets",
         original: { name: "source.png", src: stored.url },
@@ -86,6 +88,7 @@ describe("POST /api/slices/archive", () => {
     })
     const response = await POST(new Request("http://localhost/api/slices/archive", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         archiveName: "resolver-assets",
         original: { name: "private.png", src: fixture.privateUrl },
@@ -104,6 +107,7 @@ describe("POST /api/slices/archive", () => {
     const dataRoot = await createBrokenAssetDataRoot("archive-broken")
     const response = await POST(new Request("http://localhost/api/slices/archive", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         archiveName: "broken",
         original: { name: "missing.png", src: "/canvas-assets/missing.png" },

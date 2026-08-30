@@ -15,6 +15,7 @@ import {
 const createRequest = (body: unknown) =>
   new Request("http://localhost/api/cutout", {
     method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   })
 

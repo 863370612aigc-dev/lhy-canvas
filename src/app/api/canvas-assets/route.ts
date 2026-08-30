@@ -4,6 +4,7 @@ import {
   downloadAndPersistCanvasAsset,
   persistCanvasAsset,
 } from "../../../lib/canvas/asset-storage"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -92,6 +93,9 @@ async function persistImageSource(src: string) {
 }
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   let body: PersistAssetRequest
   try {
     body = (await readRequestJson(request)) as PersistAssetRequest
