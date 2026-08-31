@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react"
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { BorderBeam } from "border-beam"
 import {
@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ComposerSourceChips } from "./composer-source-chips"
 import { ComposerToolChips } from "./composer-tool-chips"
 import { API_CONFIG_CHANGED_EVENT, readApiConfigFromSession } from "@/lib/canvas/api-config"
+import { describeRequestScale } from "@/lib/canvas/request-scale"
 import {
   buildComposerSources,
   type ComposerTextSource,
@@ -174,6 +175,35 @@ export function GenerationPanel({
   const isBusy = status === "generating" || status === "editing"
   const selectedHolder = selection?.kind === "holder"
   const isVideoMode = mode === "video"
+
+  // What pressing generate will actually ask for. Everything it needs is
+  // already in the panel, so it stays derived rather than passed in.
+  const requestScale = useMemo(() => {
+    const referenceCount = referenceImages.length + (lockedReferenceImages?.length ?? 0)
+    return isVideoMode
+      ? describeRequestScale({
+          mode: "video",
+          durationSeconds: videoDurationSeconds,
+          resolution: videoResolution,
+          referenceCount,
+        })
+      : describeRequestScale({
+          mode: "image",
+          count: generationSettings.count,
+          resolution: generationSettings.resolution,
+          quality: generationSettings.quality,
+          referenceCount,
+        })
+  }, [
+    generationSettings.count,
+    generationSettings.quality,
+    generationSettings.resolution,
+    isVideoMode,
+    lockedReferenceImages,
+    referenceImages.length,
+    videoDurationSeconds,
+    videoResolution,
+  ])
   const showVideoStatus = isVideoMode && Boolean(statusDetail) && status !== "error"
   const activeModel = modelId?.trim() || modelLabel
   const modelChoices = [...new Set([activeModel, ...availableModels.map((model) => model.trim())])].filter(Boolean)
@@ -400,6 +430,22 @@ export function GenerationPanel({
                   aria-label={referenceWarning}
                 >
                   {referenceWarning}
+                </p>
+              ) : null}
+              <p
+                className="generation-panel-status-message is-scale"
+                role="status"
+                aria-label={`本次请求规模：${requestScale.summary}`}
+              >
+                {requestScale.summary}
+              </p>
+              {requestScale.notice ? (
+                <p
+                  className="generation-panel-status-message is-pending"
+                  role="status"
+                  aria-label={requestScale.notice}
+                >
+                  {requestScale.notice}
                 </p>
               ) : null}
             </>

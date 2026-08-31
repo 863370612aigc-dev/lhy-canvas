@@ -479,7 +479,7 @@ describe("image generation route", () => {
         apiKey: "sk-test",
         model: "openai/gpt-5.4-image-2-20260421",
         prompt: "ramen poster",
-        feedback: "把标题改成阿水拉面",
+        feedback: "把标题改成LHY 拉面",
         sourceImageSrc: "https://example.test/source.png",
         width: 900,
         height: 1600,
@@ -497,7 +497,7 @@ describe("image generation route", () => {
     expect(response.status).toBe(200)
     expect(body.size).toBe("912x1600")
     expect(body.prompt).toContain("Apply ONLY the requested annotation change")
-    expect(body.prompt).toContain("把标题改成阿水拉面")
+    expect(body.prompt).toContain("把标题改成LHY 拉面")
     expect(body.input_references[0]).toEqual({
       type: "image_url",
       image_url: { url: "https://example.test/source.png" },

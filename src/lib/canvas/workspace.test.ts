@@ -326,3 +326,188 @@ describe("canvas workspace", () => {
     })
   })
 })
+
+describe("persisting canvas data to the workspace", () => {
+  it("writes the canvas document into the project's own directory", async () => {
+    const directory = new MemoryDirectory("workspace")
+    Object.assign(directory, {
+      queryPermission: async () => "granted" as PermissionState,
+      requestPermission: async () => "granted" as PermissionState,
+    })
+    installNativeBrowser({
+      picker: async () => directory,
+      storedHandle: directory as unknown as WorkspaceDirectoryHandle,
+    })
+    const { persistCanvasDocumentToWorkspace } = await import("./workspace")
+
+    expect(await persistCanvasDocumentToWorkspace("<canvas/>", "project-a")).toBe(true)
+    const projects = directory.directories.get("projects")
+    expect(projects?.directories.get("project-a")?.files.get("canvas.tldr")).toBe("<canvas/>")
+  })
+
+  it("keeps the legacy canvas at the workspace root", async () => {
+    // Existing workspaces have canvas.tldr directly at the top level; moving it
+    // would orphan the file the user already has.
+    const directory = new MemoryDirectory("workspace")
+    Object.assign(directory, {
+      queryPermission: async () => "granted" as PermissionState,
+      requestPermission: async () => "granted" as PermissionState,
+    })
+    installNativeBrowser({
+      picker: async () => directory,
+      storedHandle: directory as unknown as WorkspaceDirectoryHandle,
+    })
+    const { persistCanvasDocumentToWorkspace } = await import("./workspace")
+
+    await persistCanvasDocumentToWorkspace("<legacy/>")
+    expect(directory.files.get("canvas.tldr")).toBe("<legacy/>")
+    expect(directory.directories.get("projects")).toBeUndefined()
+  })
+
+  it("announces a save failure rather than failing silently", async () => {
+    // The canvas keeps running after a failed write; the user only learns the
+    // workspace copy is stale if something says so.
+    const directory = new MemoryDirectory("workspace")
+    Object.assign(directory, {
+      queryPermission: async () => "granted" as PermissionState,
+      requestPermission: async () => "granted" as PermissionState,
+      getDirectoryHandle: async () => {
+        throw new Error("disk full")
+      },
+    })
+    installNativeBrowser({
+      picker: async () => directory,
+      storedHandle: directory as unknown as WorkspaceDirectoryHandle,
+    })
+    const { persistCanvasDocumentToWorkspace, CANVAS_WORKSPACE_PERSISTENCE_ERROR_EVENT: errorEvent } =
+      await import("./workspace")
+
+    const reported: string[] = []
+    window.addEventListener(errorEvent, (event) => {
+      reported.push((event as CustomEvent<{ code: string }>).detail.code)
+    })
+
+    expect(await persistCanvasDocumentToWorkspace("<canvas/>", "project-a")).toBe(false)
+    expect(reported).toContain("save-failed")
+  })
+
+  it("names a note file from its id and title, safely", async () => {
+    const directory = new MemoryDirectory("workspace")
+    Object.assign(directory, {
+      queryPermission: async () => "granted" as PermissionState,
+      requestPermission: async () => "granted" as PermissionState,
+    })
+    installNativeBrowser({
+      picker: async () => directory,
+      storedHandle: directory as unknown as WorkspaceDirectoryHandle,
+    })
+    const { persistCanvasTextToWorkspace } = await import("./workspace")
+
+    await persistCanvasTextToWorkspace("note-1", "标题/带 * 非法字符", "正文", "project-a")
+    const notes = directory.directories.get("projects")?.directories.get("project-a")
+      ?.directories.get("notes")
+    const [name, body] = [...(notes?.files.entries() ?? [])][0] ?? []
+
+    expect(name).toMatch(/^note-1-.*\.md$/)
+    expect(name).not.toMatch(/[/*]/)
+    expect(body).toBe("# 标题/带 * 非法字符\n\n正文\n")
+  })
+
+  it("refuses to write under an invalid project id", async () => {
+    // The id becomes a directory name; anything unvetted could escape the
+    // workspace the user actually granted.
+    const { workspaceProjectDirectories } = await import("./workspace")
+    for (const id of ["../escape", "a/b", ""]) {
+      expect(() => workspaceProjectDirectories(id, "notes")).toThrow()
+    }
+  })
+
+  it("reports nothing saved when no workspace has been chosen", async () => {
+    installNativeBrowser({
+      picker: async () => new MemoryDirectory("unused") as unknown as WorkspaceDirectoryHandle,
+    })
+    vi.stubGlobal("fetch", vi.fn())
+    const { persistImageVersionToWorkspace } = await import("./workspace")
+
+    expect(
+      await persistImageVersionToWorkspace({
+        versionId: "version-1",
+        prompt: "一只猫",
+        src: "https://example.test/a.png",
+        width: 8,
+        height: 8,
+        createdAt: "2026-08-30T10:00:00.000Z",
+      })
+    ).toBe(false)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it("raises revoked permission instead of dropping the image", async () => {
+    const directory = permissionHandle("workspace", "denied", "denied")
+    installNativeBrowser({ picker: async () => directory, storedHandle: directory })
+    const { persistImageVersionToWorkspace } = await import("./workspace")
+
+    await expect(
+      persistImageVersionToWorkspace({
+        versionId: "version-1",
+        prompt: "一只猫",
+        src: "https://example.test/a.png",
+        width: 8,
+        height: 8,
+        createdAt: "2026-08-30T10:00:00.000Z",
+      })
+    ).rejects.toThrow(/权限/)
+  })
+
+  it("stores an image under the extension its blob actually reports", async () => {
+    // The version id says nothing about the encoding; a JPEG saved as .png
+    // would open wrong in whatever tool the user takes it to.
+    const directory = new MemoryDirectory("workspace")
+    Object.assign(directory, {
+      queryPermission: async () => "granted" as PermissionState,
+      requestPermission: async () => "granted" as PermissionState,
+    })
+    installNativeBrowser({
+      picker: async () => directory,
+      storedHandle: directory as unknown as WorkspaceDirectoryHandle,
+    })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new Blob(["x"], { type: "image/jpeg" }), { status: 200 }))
+    )
+    const { persistImageVersionToWorkspace } = await import("./workspace")
+
+    await persistImageVersionToWorkspace({
+      versionId: "version-1",
+      prompt: "一只猫",
+      src: "https://example.test/a.jpg",
+      width: 8,
+      height: 8,
+      createdAt: "2026-08-30T10:00:00.000Z",
+    })
+
+    expect([...(directory.directories.get("images")?.files.keys() ?? [])]).toEqual([
+      "version-1.jpg",
+    ])
+  })
+
+  it("defaults a video with no reported type to mp4", async () => {
+    const directory = new MemoryDirectory("workspace")
+    Object.assign(directory, {
+      queryPermission: async () => "granted" as PermissionState,
+      requestPermission: async () => "granted" as PermissionState,
+    })
+    installNativeBrowser({
+      picker: async () => directory,
+      storedHandle: directory as unknown as WorkspaceDirectoryHandle,
+    })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new Blob(["x"]), { status: 200 }))
+    )
+    const { persistVideoToWorkspace } = await import("./workspace")
+
+    await persistVideoToWorkspace("https://example.test/a.mp4", "clip-1")
+    expect([...(directory.directories.get("videos")?.files.keys() ?? [])]).toEqual(["clip-1.mp4"])
+  })
+})

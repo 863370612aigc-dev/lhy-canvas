@@ -80,7 +80,6 @@ import {
   CanvasMainToolbar,
   CanvasMainToolbarContext,
   CanvasQuickActions,
-  readCanvasSnapModePreference,
 } from "@/components/canvas/canvas-main-toolbar"
 import { CanvasSizeFloatingBar } from "@/components/canvas/canvas-size-floating-bar"
 import {
@@ -153,12 +152,32 @@ import {
   readApiConfigFromSession,
 } from "@/lib/canvas/api-config"
 import { expandBounds, findClearPlacement, intersects, normalizeBounds } from "@/lib/canvas/geometry"
+import {
+  resolveAnnotationEditPlan,
+  type AnnotationEditIntent,
+} from "@/lib/canvas/annotation-edit-plan"
+import { resolveCanvasRecoveryPlan } from "@/lib/canvas/canvas-recovery-plan"
+import { resolveSelectionPanels } from "@/lib/canvas/selection-panels"
+import { readPreferences } from "@/lib/canvas/preferences"
+import {
+  agentArtifactMeta,
+  matchesAgentPromptNode,
+  mergeAgentImageVersions,
+  resolveAgentBatchStatus,
+} from "@/lib/canvas-agent/canvas-commands/apply-rules"
+import {
+  ASUI_META_VERSION,
+  composeHolderMeta,
+  resolveAdditionalVersionPlacement,
+  resolveVersionPlacement,
+  resolveViewportCenteredPlacement,
+  resolveWritebackTarget,
+} from "@/lib/canvas/generation-writeback"
 import { findNonOverlappingNodePlacement } from "@/lib/canvas/node-placement"
 import { convertNativeTextShapeToAiTextNode } from "@/lib/canvas/text-node-migration"
 import { connectorAttraction } from "@/lib/canvas/connector-motion"
 import { installBrowserZoomGuard } from "@/lib/canvas/browser-zoom-guard"
 import {
-  DEFAULT_IMAGE_GENERATION_SETTINGS,
   imageDimensionsForSettings,
   normalizeImageGenerationSettings,
   type ImageGenerationSettings,
@@ -185,6 +204,7 @@ import { resolveVideoGenerationParameters } from "@/lib/canvas/video-generation-
 import {
   GenerationRequestError,
   classifyThrownGenerationFailure,
+  resolveGenerationOutcome,
 } from "@/lib/canvas/generation-failure"
 import {
   boundedAutoFocusZoom,
@@ -251,6 +271,26 @@ import {
 import { checkReferenceUsage } from "@/lib/canvas/model-capabilities"
 import type { MediaNodeActionId } from "@/lib/canvas/media-node-actions"
 import {
+  collectExportEntries,
+  describeExportOutcome,
+} from "@/lib/canvas/bulk-export/collect"
+import { zipExportEntries } from "@/lib/canvas/bulk-export/archive"
+import {
+  planBulkExport,
+  type BulkExportCandidate,
+  type BulkExportFile,
+} from "@/lib/canvas/bulk-export/plan"
+import {
+  CanvasBulkExportBar,
+  type BulkExportBarState,
+} from "./canvas-bulk-export-bar"
+import { CanvasNodeSearch } from "./canvas-node-search"
+import { resolveSearchJump } from "@/lib/canvas/node-search/jump"
+import type {
+  SearchableNode,
+  SearchableNodeKind,
+} from "@/lib/canvas/node-search/search"
+import {
   buildNodeModelChoices,
   resolveNodeModelId,
   withNodeModelId,
@@ -265,12 +305,18 @@ import {
 } from "@/lib/canvas/storyboard"
 import { getSliceDisplaySize, layoutSliceResults } from "@/lib/canvas-slicing/layout"
 import {
+  buildSliceMetadata,
+  mergeSliceResultHolderIds,
+  needsTransparentCutout,
+  requiresCutoutService,
+  sliceVersionPrompt,
+} from "@/lib/canvas-slicing/export-plan"
+import {
   sliceMetadataSchema,
   type SliceCandidate,
-  type SliceMetadata,
   type SliceRect,
 } from "@/lib/canvas-slicing/schema"
-import type { Bounds, CanvasSelection, CanvasSize, GenerationStatus, ImageVersion, ReferenceImage } from "@/lib/canvas/types"
+import type { Bounds, CanvasMeta, CanvasSelection, CanvasSize, GenerationStatus, ImageVersion, ReferenceImage } from "@/lib/canvas/types"
 import {
   runWithAutoManagedCutoutService,
   type CutoutServicePhase,
@@ -306,7 +352,6 @@ const CANVAS_AGENT_ENABLED = ["1", "true", "yes", "on"].includes(
 )
 
 const DEFAULT_HOLDER_SIZE: CanvasSize = { width: 360, height: 480 }
-const ASUI_META_VERSION = 1
 const MAX_REFERENCE_IMAGE_BYTES = 18 * 1024 * 1024
 const MAX_REFERENCE_IMAGE_EDGE = 1800
 const QIAOMU_FONT_URL = "/fonts/PingFangQiaoMuTi.ttf"
@@ -331,7 +376,7 @@ const TLDRAW_ASSET_URLS = {
   },
 }
 
-const shapeMeta = (shape?: TLShape | null) => (shape?.meta ?? {}) as Record<string, unknown>
+const shapeMeta = (shape?: TLShape | null) => (shape?.meta ?? {}) as CanvasMeta
 const isImageHolderShape = (shape?: TLShape | null) => {
   const meta = shapeMeta(shape)
   return meta.kind === "image-holder" || meta.asuiNode === "image-holder"
@@ -357,6 +402,22 @@ const is3dPreviewShape = (shape?: TLShape | null) => {
 const is3dModelShape = (shape?: TLShape | null) => {
   const meta = shapeMeta(shape)
   return meta.kind === "3d-model" || meta.asuiNode === "3d-model"
+}
+
+/**
+ * Free space next to a source image, measured against everything else on the
+ * page. The source is excluded from the obstacle sweep so it cannot block its
+ * own result.
+ */
+function placeVersionBesideSource(editor: Editor, sourceImageId: TLShapeId, sourceBounds: Bounds) {
+  const obstacles = editor
+    .getCurrentPageShapes()
+    .filter((shape) => shape.id !== sourceImageId)
+    .map((shape) => editor.getShapePageBounds(shape.id))
+    .filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
+    .map(toBounds)
+
+  return resolveVersionPlacement({ anchor: sourceBounds, obstacles })
 }
 
 function detachNestedCanvasNodeFrames(editor: Editor) {
@@ -3033,6 +3094,7 @@ async function generateImageVersion({
   referenceImageSrcs,
   modelId,
   quality,
+  signal,
 }: {
   prompt: string
   feedback?: string
@@ -3044,6 +3106,8 @@ async function generateImageVersion({
   referenceImageSrcs?: string[]
   modelId?: string
   quality?: ImageQuality
+  /** Aborts the request when the user stops the run. */
+  signal?: AbortSignal
 }) {
   const apiConfig = readApiConfigFromSession()
 
@@ -3071,6 +3135,7 @@ async function generateImageVersion({
       height: requestSize?.height ?? bounds.h,
       quality,
     }),
+    signal,
   })
 
   const payload = (await response.json().catch(() => ({}))) as {
@@ -3440,6 +3505,123 @@ async function downloadGeneratedNodeMedia(editor: Editor, nodeId: TLShapeId) {
   const kind = shape.type === "video" ? "video" : "image"
   triggerBlobDownload(blob, downloadFileNameFor(kind, blob.type))
   return kind
+}
+
+/**
+ * The node kinds a person searches by.
+ *
+ * The canvas stores an image holder, its child image and its asset as three
+ * shapes; a search that returned all three would show the same thing three
+ * times. Only the outer node carries a kind here, so each thing on the canvas
+ * appears once.
+ */
+const SEARCHABLE_NODE_KINDS: Record<string, SearchableNodeKind> = {
+  "image-holder": "image",
+  "video-node": "video",
+  "text-node": "text",
+  "script-node": "script",
+  "agent-prompt": "text",
+}
+
+function searchableNodeText(shape: TLShape) {
+  const meta = shapeMeta(shape)
+  const fields = [meta.content, meta.prompt, (shape.props as { altText?: string }).altText]
+  for (const field of fields) {
+    if (typeof field === "string" && field.trim()) return field.trim()
+  }
+  return ""
+}
+
+/**
+ * Everything on the current page that a search can turn up.
+ *
+ * Annotations are included because "which note said that" is one of the things
+ * hardest to find by eye once a canvas is full.
+ */
+function getSearchableNodes(editor: Editor): SearchableNode[] {
+  const nodes: SearchableNode[] = []
+  for (const shape of editor.getCurrentPageShapes()) {
+    const meta = shapeMeta(shape)
+    const asuiNode = typeof meta.asuiNode === "string" ? meta.asuiNode : ""
+    const kind: SearchableNodeKind | undefined = isCanvasAnnotationShape(shape)
+      ? "annotation"
+      : SEARCHABLE_NODE_KINDS[asuiNode]
+    if (!kind) continue
+
+    const bounds = editor.getShapePageBounds(shape.id)
+    const media = findGeneratedMediaShape(editor, shape.id)
+    nodes.push({
+      nodeId: shape.id,
+      kind,
+      text: searchableNodeText(shape) || (media ? searchableNodeText(media) : ""),
+      ...(bounds ? { bounds: { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h } } : {}),
+      // Only the kinds that produce media can be "not ready"; a text node is
+      // finished the moment it has text.
+      ready: kind === "image" || kind === "video" ? Boolean(media) : true,
+    })
+  }
+  return nodes
+}
+
+/**
+ * Describe every selected shape for the bulk-export planner.
+ *
+ * Everything selected is described, including the shapes that cannot be
+ * exported: the planner reports those as skipped with a reason, and dropping
+ * them here would turn "12 selected, 9 exported" back into a silent nine.
+ */
+function getBulkExportCandidates(editor: Editor): BulkExportCandidate[] {
+  return editor.getSelectedShapeIds().map((shapeId) => {
+    const media = findGeneratedMediaShape(editor, shapeId)
+    const bounds = editor.getShapePageBounds(shapeId)
+    const kind = media?.type === "video" ? "video" : media?.type === "image" ? "image" : null
+    const assetId = media
+      ? (media.props as { assetId?: TLAssetId | null }).assetId ?? null
+      : null
+    const asset = assetId ? editor.getAsset(assetId) : null
+    const altText = (media?.props as { altText?: string } | undefined)?.altText
+    // Read structurally: `getAsset` can also hand back a bookmark asset,
+    // whose props carry neither of these.
+    const assetProps = asset?.props as
+      | { mimeType?: string | null; fileSize?: number }
+      | undefined
+    const fileSize = assetProps?.fileSize
+
+    return {
+      nodeId: shapeId,
+      kind,
+      // Without an asset there is nothing to read, whatever the shape claims.
+      ready: Boolean(asset),
+      ...(bounds ? { x: bounds.x, y: bounds.y } : {}),
+      ...(typeof altText === "string" && altText.trim() ? { label: altText } : {}),
+      ...(assetProps?.mimeType ? { mimeType: assetProps.mimeType } : {}),
+      ...(typeof fileSize === "number" && Number.isFinite(fileSize) ? { bytes: fileSize } : {}),
+    }
+  })
+}
+
+/**
+ * Read one node's media at the resolution it was generated at.
+ *
+ * `shouldResolveToOriginal` is what makes this the source file rather than the
+ * downscaled copy tldraw keeps for canvas rendering — the same rule the
+ * single-node download follows.
+ */
+async function readBulkExportBytes(editor: Editor, file: BulkExportFile) {
+  const shape = findGeneratedMediaShape(editor, file.nodeId as TLShapeId)
+  if (!shape || (shape.type !== "image" && shape.type !== "video")) {
+    throw new Error("这个节点已经没有可导出的结果")
+  }
+  const assetId = (shape.props as { assetId?: TLAssetId | null }).assetId
+  const asset = assetId ? editor.getAsset(assetId) : null
+  if (!asset) throw new Error("找不到这个节点的原始文件")
+
+  const url = await editor.resolveAssetUrl(asset.id, { shouldResolveToOriginal: true })
+  if (!url) throw new Error("无法解析原始文件地址")
+
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`原始文件读取失败：${response.status}`)
+  return new Uint8Array(await response.arrayBuffer())
 }
 
 function getVideoShapeSource(editor: Editor, shapeId: TLShapeId) {
@@ -3944,6 +4126,11 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
   const [holderSize, setHolderSize] = useState<CanvasSize>(DEFAULT_HOLDER_SIZE)
   const [floatingSize, setFloatingSize] = useState<CanvasSize>(DEFAULT_HOLDER_SIZE)
   const [selectedShapeIds, setSelectedShapeIds] = useState<string[]>([])
+  const [bulkExportCandidates, setBulkExportCandidates] = useState<BulkExportCandidate[]>([])
+  const [bulkExportState, setBulkExportState] = useState<BulkExportBarState>("idle")
+  const [bulkExportProgress, setBulkExportProgress] = useState<{ done: number; total: number } | null>(null)
+  const [bulkExportOutcome, setBulkExportOutcome] = useState<string | null>(null)
+  const bulkExportAbortRef = useRef<AbortController | null>(null)
   const [agentSelectionContextKey, setAgentSelectionContextKey] = useState("")
   const [selectedAnnotationIds, setSelectedAnnotationIds] = useState<string[]>([])
   const [selectedHolderHasImage, setSelectedHolderHasImage] = useState(false)
@@ -3968,7 +4155,9 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
   const [prompt, setPrompt] = useState("")
   const [videoPrompt, setVideoPrompt] = useState("")
   const [imageModel, setImageModel] = useState(() => readApiConfigFromSession().model)
-  const [imageGenerationSettings, setImageGenerationSettings] = useState<ImageGenerationSettings>(DEFAULT_IMAGE_GENERATION_SETTINGS)
+  const [imageGenerationSettings, setImageGenerationSettings] = useState<ImageGenerationSettings>(
+    () => readPreferences().imageDefaults
+  )
   const [videoModel, setVideoModel] = useState(() => readApiConfigFromSession().videoModel)
   const [runtimeApiConfig, setRuntimeApiConfig] = useState(() => readApiConfigFromSession())
   const [modelCatalog, setModelCatalog] = useState(() => readModelCatalogFromSession())
@@ -4282,6 +4471,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     setCanvasDataNodes(getCanvasDataNodeOverlays(editor))
     setVersionNodeLinks(getVersionNodeLinks(editor))
     setSelectedShapeIds(nextSelectedShapeIds)
+    setBulkExportCandidates(getBulkExportCandidates(editor))
     setAgentSelectionContextKey(getAgentSelectionContextKey(editor))
     setSelectedAnnotationIds(
       nextSelectedShapeIds.filter((id) => {
@@ -4340,8 +4530,16 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     // reference resolvers below set the real count for the new selection.
     setPendingReferenceCount(0)
 
+    // Clear whatever this selection cannot show, derived from one table rather
+    // than hand-listed per branch. Branches below only set what they own.
+    const panels = resolveSelectionPanels(nextSelection?.kind ?? null)
+    if (!panels.imageReferences) setImageNodeReferenceImages([])
+    if (!panels.videoReferences) setVideoReferenceImages([])
+    if (!panels.sizeBar) setSizeBar(null)
+    if (!panels.generationPanel) setGenerationPanelPosition(null)
+    if (!panels.connectorMenu) setNodeConnectorMenu(null)
+
     if (nextSelection?.kind === "holder") {
-      setVideoReferenceImages([])
       const selectedImageNodeId = nextSelection.shapeId
       const bounds = editor.getShapePageBounds(nextSelection.shapeId as TLShapeId)
       if (bounds) {
@@ -4377,12 +4575,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
           setPendingReferenceCount(result.pendingCount)
         }
       })
-    } else if (nextSelection?.kind === "image") {
-      setImageNodeReferenceImages([])
-      setGenerationPanelPosition(null)
-      setSizeBar(null)
     } else if (nextSelection?.kind === "video") {
-      setImageNodeReferenceImages([])
       const bounds = editor.getShapePageBounds(nextSelection.shapeId as TLShapeId)
       const viewportBounds = getViewportShapeBounds(editor, nextSelection.shapeId as TLShapeId)
       if (bounds) {
@@ -4415,9 +4608,6 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         }
       })
     } else if (nextSelection?.kind === "text") {
-      setImageNodeReferenceImages([])
-      setVideoReferenceImages([])
-      setSizeBar(null)
       const shape = editor.getShape(nextSelection.shapeId as TLShapeId)
       const meta = shapeMeta(shape)
       setTextPrompt(getPendingTextComposerPrompt(meta))
@@ -4431,11 +4621,6 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
           revealDockedGenerationPanel(editor, nextSelection.shapeId as TLShapeId, viewportBounds)
         )
       }
-    } else {
-      setImageNodeReferenceImages([])
-      setGenerationPanelPosition(null)
-      setNodeConnectorMenu(null)
-      setVideoReferenceImages([])
     }
 
     const selectedShape = editor.getOnlySelectedShape()
@@ -4638,6 +4823,32 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     setGenerationOverlay({ shapeId, bounds, label, state, effect, owner: "direct" })
   }, [])
 
+  /**
+   * The in-flight image generation, so the user can stop it.
+   *
+   * A single ref rather than a set: the canvas runs one direct generation at a
+   * time, and the overlay that offers the cancel belongs to that one run.
+   */
+  const generationAbortRef = useRef<AbortController | null>(null)
+
+  /** Start a run, replacing any controller a previous run left behind. */
+  const beginCancellableGeneration = useCallback(() => {
+    generationAbortRef.current?.abort()
+    const controller = new AbortController()
+    generationAbortRef.current = controller
+    return controller
+  }, [])
+
+  /** Drop the controller once a run settles, so a later cancel cannot fire. */
+  const endCancellableGeneration = useCallback((controller: AbortController) => {
+    if (generationAbortRef.current === controller) generationAbortRef.current = null
+  }, [])
+
+  const cancelGeneration = useCallback(() => {
+    generationAbortRef.current?.abort()
+    generationAbortRef.current = null
+  }, [])
+
   const clearGenerationOverlay = useCallback(() => {
     setGenerationOverlay(null)
   }, [])
@@ -4731,19 +4942,12 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
             const existingPrompt = editor
               .getCurrentPageShapes()
               .find((shape) => {
-                if (
-                  shape.type !== "frame" ||
-                  !isAgentPromptShape(shape)
-                ) {
-                  return false
-                }
-                const meta = shapeMeta(shape)
-                return (
-                  meta.agentTaskId === batch.taskId &&
-                  (meta.agentPromptNodeRef === command.nodeRef ||
-                    (!meta.agentPromptNodeRef &&
-                      command.nodeRef === "professional-prompt"))
-                )
+                if (shape.type !== "frame" || !isAgentPromptShape(shape)) return false
+                return matchesAgentPromptNode({
+                  meta: shapeMeta(shape),
+                  taskId: batch.taskId,
+                  nodeRef: command.nodeRef,
+                })
               })
             const promptNodeId =
               existingPrompt?.id ?? createShapeId()
@@ -4828,26 +5032,24 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
             const holder = editor.getShape(holderId)
             const image = editor.getShape(imageId)
 
+            // Holder and image get identical provenance; either one may be
+            // the shape the user selects.
+            const artifactMeta = {
+              taskId: batch.taskId,
+              artifactId: command.artifact.id,
+            }
             if (holder) {
               editor.updateShape({
                 id: holderId,
                 type: holder.type,
-                meta: {
-                  ...holder.meta,
-                  agentTaskId: batch.taskId,
-                  agentArtifactId: command.artifact.id,
-                },
+                meta: agentArtifactMeta({ existingMeta: holder.meta, ...artifactMeta }),
               })
             }
             if (image) {
               editor.updateShape({
                 id: imageId,
                 type: image.type,
-                meta: {
-                  ...image.meta,
-                  agentTaskId: batch.taskId,
-                  agentArtifactId: command.artifact.id,
-                },
+                meta: agentArtifactMeta({ existingMeta: image.meta, ...artifactMeta }),
               })
             }
 
@@ -5082,27 +5284,15 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       }
 
       if (createdImageVersions.length > 0) {
-        setVersions((current) => {
-          const incomingIds = new Set(
-            createdImageVersions.map((version) => version.versionId)
-          )
-          return [
-            ...current.filter(
-              (version) => !incomingIds.has(version.versionId)
-            ),
-            ...createdImageVersions,
-          ]
-        })
+        setVersions((current) => mergeAgentImageVersions(current, createdImageVersions))
       }
       setDataNodeLinks(getCanvasDataNodeLinks(editor))
       setVersionNodeLinks(getVersionNodeLinks(editor))
 
-      const commandStatus =
-        resultNodeIds.length === 0
-          ? "rejected"
-          : errors.length > 0
-            ? "partial"
-            : "applied"
+      const commandStatus = resolveAgentBatchStatus({
+        resultCount: resultNodeIds.length,
+        errorCount: errors.length,
+      })
 
       return {
         batchId: batch.id,
@@ -5407,7 +5597,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       applyAsuiCanvasTheme(editor)
       editor.user.updateUserPreferences({
         colorScheme: "dark",
-        isSnapMode: readCanvasSnapModePreference(),
+        isSnapMode: readPreferences().snapMode,
       })
       editor.updateInstanceState({ isReadonly: true })
       transitionBootState("hydrating")
@@ -5520,8 +5710,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       const state = await backupApi.publish({
         browser: captured.browser,
         baseRevision: comparison.serverRevision,
-        acknowledgement:
-          comparison.status === "browser-new" ? "browser-new" : "browser-wins",
+        acknowledgement: resolveCanvasRecoveryPlan(comparison).publishAcknowledgement,
       })
       finishRecovery(state.revision)
     } finally {
@@ -5542,17 +5731,22 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         throw new Error("检测到未完成的恢复，请先继续或回滚")
       }
       if (!state) throw new Error("本机安全副本不可用")
-      const result = recoveryComparison?.status === "conflict" && recoveryComparison.reason === "browser-empty"
-        ? await loadStoredServerCanvasIntoEmptyBrowser({
-            api: backupApi,
-            serverState: state,
-            adapter: restoreAdapter,
-          })
-        : await loadStoredServerCanvasWithSafety({
+      // With no comparison there is nothing telling us the browser is empty,
+      // so take the path that keeps a safety copy.
+      const needsSafetyCopy = recoveryComparison
+        ? resolveCanvasRecoveryPlan(recoveryComparison).captureSafetyCopy
+        : true
+      const result = needsSafetyCopy
+        ? await loadStoredServerCanvasWithSafety({
             api: backupApi,
             serverState: state,
             captureBrowser: () =>
               captureBrowserCanvas(editor, versionsRef.current),
+            adapter: restoreAdapter,
+          })
+        : await loadStoredServerCanvasIntoEmptyBrowser({
+            api: backupApi,
+            serverState: state,
             adapter: restoreAdapter,
           })
       finishRecovery(result.revision)
@@ -5562,11 +5756,11 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
   }, [backupApi, finishRecovery, recoveryComparison, restoreAdapter, transitionBootState])
 
   useEffect(() => {
+    if (!recoveryComparison || recoveryBusyAction) return
+    if (!resolveCanvasRecoveryPlan(recoveryComparison).autoRestoreServer) return
     if (
-      recoveryComparison?.status !== "conflict" ||
-      recoveryComparison.reason !== "browser-empty" ||
-      recoveryBusyAction ||
-      autoServerRecoveryRevisionRef.current === `${projectId}:${recoveryComparison.serverRevision}`
+      autoServerRecoveryRevisionRef.current ===
+      `${projectId}:${recoveryComparison.serverRevision}`
     ) return
     autoServerRecoveryRevisionRef.current = `${projectId}:${recoveryComparison.serverRevision}`
     void restoreServerCanvas().catch((error) => {
@@ -6370,7 +6564,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         sizePreset: "custom",
         layoutMode: "manual",
         modelId: readApiConfigFromSession().model,
-        imageGenerationSettings: DEFAULT_IMAGE_GENERATION_SETTINGS,
+        imageGenerationSettings: readPreferences().imageDefaults,
         prompt: "",
       },
     })
@@ -6863,6 +7057,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     showGenerationOverlay(holderId, "正在生成图片", "shaping")
     setStatus("generating")
     setStatusDetail("")
+    const controller = beginCancellableGeneration()
     try {
       const imageBounds = toBounds(bounds)
       const effectivePrompt = promptTransfer.prompt
@@ -6879,6 +7074,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
               (image) => image.src
             ),
             modelId: imageModel,
+            signal: controller.signal,
           })
         ))
       }
@@ -6903,27 +7099,24 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         editor.updateShape({
           id: holderId,
           type: holderShape.type,
-          meta: {
-            ...holderShape.meta,
-            kind: "image-holder",
-            asuiNode: "image-holder",
-            asuiMetaVersion: ASUI_META_VERSION,
-            latestImageShapeId: imageId,
-            latestVersionId: version.versionId,
-            modelId: imageModel,
-            prompt: prompt.trim(),
-            resolvedPrompt: effectivePrompt,
-            imageGenerationSettings,
-          },
+          meta: composeHolderMeta({
+            existingMeta: holderShape.meta,
+            imageShapeId: imageId,
+            versionId: version.versionId,
+            generation: {
+              modelId: imageModel,
+              prompt: prompt.trim(),
+              resolvedPrompt: effectivePrompt,
+              imageGenerationSettings,
+            },
+          }),
         })
       }
       additionalVersions.forEach((additionalVersion, index) => {
-        const placement = placeRootCanvasNode(editor, {
-          x: imageBounds.x + (imageBounds.w + 48) * (index + 1),
-          y: imageBounds.y,
-          w: imageBounds.w,
-          h: imageBounds.h,
-        })
+        const placement = placeRootCanvasNode(
+          editor,
+          resolveAdditionalVersionPlacement({ base: imageBounds, index })
+        )
         createImageHolderWithImage(editor, additionalVersion, placement)
       })
       editor.select(holderId)
@@ -6931,86 +7124,157 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       setStatus("success")
       clearGenerationOverlay()
     } catch (error) {
+      const outcome = resolveGenerationOutcome(error)
+      editor.select(holderId)
+      clearGenerationOverlay()
+      if (outcome.kind === "cancelled") {
+        setStatus("idle")
+        setStatusDetail("")
+        setToastMessage(outcome.message)
+        return
+      }
       console.error("Failed to fill image holder", error)
       const message = generationErrorMessage(error)
-      editor.select(holderId)
       setStatus("error")
       setStatusDetail(message)
       setToastMessage(message)
-      clearGenerationOverlay()
       if (options.rethrow) throw error
+    } finally {
+      endCancellableGeneration(controller)
     }
-  }, [clearGenerationOverlay, imageGenerationSettings, imageModel, imageNodeReferenceImages, prompt, referenceImages, selection, showGenerationOverlay])
+  }, [beginCancellableGeneration, clearGenerationOverlay, endCancellableGeneration, imageGenerationSettings, imageModel, imageNodeReferenceImages, prompt, referenceImages, selection, showGenerationOverlay])
 
-  const editFromAnnotation = useCallback(async (options: { rethrow?: boolean } = {}) => {
-    const editor = editorRef.current
-    if (!editor || !annotationAction) return
-    const sourceBounds = editor.getShapePageBounds(annotationAction.imageId)
-    if (!sourceBounds) return
-    const source = versions.find((version) => version.versionId === annotationAction.versionId)
+  /**
+   * Generate a new version from annotations on one image.
+   *
+   * Serves both the single-annotation and the all-annotations entry points:
+   * they are the same operation at N=1 and N>1, and `resolveAnnotationEditPlan`
+   * holds everything that actually differs between them.
+   */
+  const runAnnotationEdit = useCallback(
+    async (intent: AnnotationEditIntent, options: { rethrow?: boolean } = {}) => {
+      const editor = editorRef.current
+      if (!editor) return
+      const plan = resolveAnnotationEditPlan(intent)
+      const sourceImageId = plan.imageId as TLShapeId
+      const sourceBounds = editor.getShapePageBounds(sourceImageId)
+      if (!sourceBounds) return
+      const source = versions.find((version) => version.versionId === plan.versionId)
 
-    showGenerationOverlay(annotationAction.imageId, "正在生成新版本", "composing", "scan-light")
-    setStatus("editing")
-    setStatusDetail("")
-    try {
-      await new Promise((resolve) => window.setTimeout(resolve, 650))
-      const obstacles = editor
-        .getCurrentPageShapes()
-        .filter((shape) => shape.id !== annotationAction.imageId)
-        .map((shape) => editor.getShapePageBounds(shape.id))
-        .filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
-        .map(toBounds)
-      const imageBounds = findClearPlacement({
-        anchor: toBounds(sourceBounds),
-        width: sourceBounds.w,
-        height: sourceBounds.h,
-        obstacles,
-        margin: 190,
-      })
-      const relatedAnnotationIds = getRelatedAnnotationIdsForReference(editor, annotationAction.imageId, [
-        annotationAction.annotationId,
-      ])
-      const sourceImageSrc =
-        (await exportAnnotatedReferenceImage(editor, annotationAction.imageId, relatedAnnotationIds).catch((error) => {
-          console.warn("Failed to export annotated reference image", error)
-          return null
-        })) ??
-        source?.src ??
-        getImageShapeSource(editor, annotationAction.imageId) ??
-        undefined
-      const version = await persistImageVersion(await generateImageVersion({
-        prompt: source?.prompt ?? prompt,
-        feedbackItems: buildUnderstoodAnnotationFeedbackItems(editor, annotationAction.imageId, [
-          {
-            annotationId: annotationAction.annotationId,
-            imageId: annotationAction.imageId,
-            versionId: annotationAction.versionId,
-            text: getFeedbackFromAnnotationGroup(editor, annotationAction.annotationId, relatedAnnotationIds),
-          },
-        ]),
-        parentVersionId: parentVersionIdFromCanvasVersionId(annotationAction.versionId),
-        bounds: imageBounds,
-        requestSize: resolveEditRequestSize(source, sourceBounds),
-        sourceImageSrc,
-      }))
-      const { holderId, imageId } = createImageHolderWithImage(editor, version, imageBounds)
-      attachVersionLinkToImage(editor, imageId, annotationAction.imageId, [annotationAction.annotationId])
-      setVersionNodeLinks(getVersionNodeLinks(editor))
-      editor.select(holderId)
-      focusCanvasShape(editor, holderId, 240)
-      setVersions((current) => [...current, version])
-      setStatus("success")
-      clearGenerationOverlay()
-    } catch (error) {
-      console.error("Failed to generate from annotation", error)
-      const message = generationErrorMessage(error)
-      setStatus("error")
-      setStatusDetail(message)
-      setToastMessage(message)
-      clearGenerationOverlay()
-      if (options.rethrow) throw error
-    }
-  }, [annotationAction, clearGenerationOverlay, prompt, showGenerationOverlay, versions])
+      showGenerationOverlay(sourceImageId, plan.overlayLabel, plan.overlayPhase, "scan-light")
+      setStatus("editing")
+      setStatusDetail("")
+      const controller = beginCancellableGeneration()
+      try {
+        await new Promise((resolve) => window.setTimeout(resolve, 650))
+        const imageBounds = placeVersionBesideSource(editor, sourceImageId, toBounds(sourceBounds))
+        const relatedAnnotationIds = getRelatedAnnotationIdsForReference(
+          editor,
+          sourceImageId,
+          plan.annotationIds as TLShapeId[]
+        )
+        const sourceImageSrc =
+          (await exportAnnotatedReferenceImage(editor, sourceImageId, relatedAnnotationIds).catch(
+            (error) => {
+              console.warn("Failed to export annotated reference image", error)
+              return null
+            }
+          )) ??
+          source?.src ??
+          getImageShapeSource(editor, sourceImageId) ??
+          undefined
+
+        // A single annotation carries no text of its own until the nearby
+        // group is read; a multi edit already resolved each annotation's text.
+        const annotations: ResolvedAnnotation[] =
+          intent.kind === "single"
+            ? [
+                {
+                  annotationId: intent.annotationId,
+                  imageId: plan.imageId,
+                  versionId: plan.versionId,
+                  text: getFeedbackFromAnnotationGroup(
+                    editor,
+                    intent.annotationId as TLShapeId,
+                    relatedAnnotationIds
+                  ),
+                },
+              ]
+            : [...intent.annotations]
+
+        console.info("[asui-canvas] annotation edit", {
+          kind: plan.kind,
+          imageId: plan.imageId,
+          versionId: plan.versionId,
+          annotationCount: plan.annotationIds.length,
+          relatedAnnotationCount: relatedAnnotationIds.length,
+          annotations: annotations.map((item) => item.text),
+        })
+        if (plan.statusDetail) setStatusDetail(plan.statusDetail)
+
+        const version = await persistImageVersion(
+          await generateImageVersion({
+            prompt: source?.prompt ?? prompt,
+            feedbackItems: buildUnderstoodAnnotationFeedbackItems(editor, sourceImageId, annotations),
+            parentVersionId: parentVersionIdFromCanvasVersionId(plan.versionId),
+            bounds: imageBounds,
+            requestSize: resolveEditRequestSize(source, sourceBounds),
+            sourceImageSrc,
+            signal: controller.signal,
+          })
+        )
+        const { holderId, imageId } = createImageHolderWithImage(editor, version, imageBounds)
+        attachVersionLinkToImage(editor, imageId, sourceImageId, [...plan.annotationIds])
+        setVersionNodeLinks(getVersionNodeLinks(editor))
+        editor.select(holderId)
+        focusCanvasShape(editor, holderId, 240)
+        setVersions((current) => [...current, version])
+        setStatus("success")
+        clearGenerationOverlay()
+      } catch (error) {
+        const outcome = resolveGenerationOutcome(error)
+        clearGenerationOverlay()
+        if (outcome.kind === "cancelled") {
+          setStatus("idle")
+          setStatusDetail("")
+          setToastMessage(outcome.message)
+          return
+        }
+        console.error(plan.failureLabel, error)
+        const message = generationErrorMessage(error)
+        setStatus("error")
+        setStatusDetail(message)
+        setToastMessage(message)
+        if (options.rethrow) throw error
+      } finally {
+        endCancellableGeneration(controller)
+      }
+    },
+    [
+      beginCancellableGeneration,
+      clearGenerationOverlay,
+      endCancellableGeneration,
+      prompt,
+      showGenerationOverlay,
+      versions,
+    ]
+  )
+
+  const editFromAnnotation = useCallback(
+    async (options: { rethrow?: boolean } = {}) => {
+      if (!annotationAction) return
+      await runAnnotationEdit(
+        {
+          kind: "single",
+          imageId: annotationAction.imageId,
+          versionId: annotationAction.versionId,
+          annotationId: annotationAction.annotationId,
+        },
+        options
+      )
+    },
+    [annotationAction, runAnnotationEdit]
+  )
 
   const cutoutFromAnnotation = useCallback(async () => {
     const editor = editorRef.current
@@ -7166,95 +7430,21 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
     }
   }, [clearGenerationOverlay, selection, showGenerationOverlay])
 
-  const editFromAllAnnotations = useCallback(async (options: { rethrow?: boolean } = {}) => {
-    const editor = editorRef.current
-    if (!editor || !multiAnnotationAction) return
-    const sourceBounds = editor.getShapePageBounds(multiAnnotationAction.imageId)
-    if (!sourceBounds) return
-    const source = versions.find((version) => version.versionId === multiAnnotationAction.versionId)
-
-    showGenerationOverlay(
-      multiAnnotationAction.imageId,
-      "正在整合多个标注",
-      "solving",
-      "scan-light"
-    )
-    setStatus("editing")
-    setStatusDetail("")
-    try {
-      await new Promise((resolve) => window.setTimeout(resolve, 650))
-      const obstacles = editor
-        .getCurrentPageShapes()
-        .filter((shape) => shape.id !== multiAnnotationAction.imageId)
-        .map((shape) => editor.getShapePageBounds(shape.id))
-        .filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
-        .map(toBounds)
-      const imageBounds = findClearPlacement({
-        anchor: toBounds(sourceBounds),
-        width: sourceBounds.w,
-        height: sourceBounds.h,
-        obstacles,
-        margin: 190,
-      })
-      const relatedAnnotationIds = getRelatedAnnotationIdsForReference(
-        editor,
-        multiAnnotationAction.imageId,
-        multiAnnotationAction.annotations.map((annotation) => annotation.annotationId as TLShapeId)
+  const editFromAllAnnotations = useCallback(
+    async (options: { rethrow?: boolean } = {}) => {
+      if (!multiAnnotationAction) return
+      await runAnnotationEdit(
+        {
+          kind: "multi",
+          imageId: multiAnnotationAction.imageId,
+          versionId: multiAnnotationAction.versionId,
+          annotations: multiAnnotationAction.annotations,
+        },
+        options
       )
-      const sourceImageSrc =
-        (await exportAnnotatedReferenceImage(editor, multiAnnotationAction.imageId, relatedAnnotationIds).catch((error) => {
-          console.warn("Failed to export annotated reference image", error)
-          return null
-        })) ??
-        source?.src ??
-        getImageShapeSource(editor, multiAnnotationAction.imageId) ??
-        undefined
-      console.info("[asui-canvas] multi annotation edit", {
-        imageId: multiAnnotationAction.imageId,
-        versionId: multiAnnotationAction.versionId,
-        annotationCount: multiAnnotationAction.annotations.length,
-        relatedAnnotationCount: relatedAnnotationIds.length,
-        annotations: multiAnnotationAction.annotations.map((annotation) => annotation.text),
-      })
-      setStatusDetail("正在整合多个标注")
-      const feedbackItems = buildUnderstoodAnnotationFeedbackItems(
-        editor,
-        multiAnnotationAction.imageId,
-        multiAnnotationAction.annotations
-      )
-      const version = await persistImageVersion(
-        await generateImageVersion({
-          prompt: source?.prompt ?? prompt,
-          feedbackItems,
-          parentVersionId: parentVersionIdFromCanvasVersionId(multiAnnotationAction.versionId),
-          bounds: imageBounds,
-          requestSize: resolveEditRequestSize(source, sourceBounds),
-          sourceImageSrc,
-        })
-      )
-      const { holderId, imageId } = createImageHolderWithImage(editor, version, imageBounds)
-      attachVersionLinkToImage(
-        editor,
-        imageId,
-        multiAnnotationAction.imageId,
-        multiAnnotationAction.annotations.map((annotation) => annotation.annotationId)
-      )
-      setVersionNodeLinks(getVersionNodeLinks(editor))
-      editor.select(holderId)
-      focusCanvasShape(editor, holderId, 240)
-      setVersions((current) => [...current, version])
-      setStatus("success")
-      clearGenerationOverlay()
-    } catch (error) {
-      console.error("Failed to generate from annotations", error)
-      const message = generationErrorMessage(error)
-      setStatus("error")
-      setStatusDetail(message)
-      setToastMessage(message)
-      clearGenerationOverlay()
-      if (options.rethrow) throw error
-    }
-  }, [clearGenerationOverlay, multiAnnotationAction, prompt, showGenerationOverlay, versions])
+    },
+    [multiAnnotationAction, runAnnotationEdit]
+  )
 
   const insertCodexResultVersion = useCallback(
     async (version: ImageVersion) => {
@@ -7274,88 +7464,86 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         multiAnnotationAction?.annotations.map((annotation) => annotation.annotationId) ??
         (annotationAction ? [annotationAction.annotationId] : [])
 
-      if (sourceImageId && sourceBounds) {
-        const obstacles = editor
-          .getCurrentPageShapes()
-          .filter((shape) => shape.id !== sourceImageId)
-          .map((shape) => editor.getShapePageBounds(shape.id))
-          .filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
-          .map(toBounds)
-        const imageBounds = findClearPlacement({
-          anchor: toBounds(sourceBounds),
-          width: sourceBounds.w,
-          height: sourceBounds.h,
-          obstacles,
-          margin: 190,
-        })
-        const { holderId, imageId } = createImageHolderWithImage(editor, savedVersion, imageBounds)
-        attachVersionLinkToImage(
-          editor,
-          imageId,
-          sourceImageId,
-          sourceAnnotationIds
-        )
-        setVersionNodeLinks(getVersionNodeLinks(editor))
+      const selectedHolderId = selection?.kind === "holder" ? (selection.shapeId as TLShapeId) : null
+      const selectedHolderShape = selectedHolderId ? editor.getShape(selectedHolderId) : null
+      const selectedHolderBounds = selectedHolderId
+        ? editor.getShapePageBounds(selectedHolderId)
+        : null
+      // A holder can receive the image directly only while it is still on the
+      // page and still an image holder.
+      const selectedHolderReceivable =
+        selectedHolderId && selectedHolderBounds && isImageHolderShape(selectedHolderShape)
+          ? selectedHolderId
+          : null
+
+      const target = resolveWritebackTarget({
+        sourceImageId,
+        sourceHasBounds: Boolean(sourceBounds),
+        selectedHolderId: selectedHolderReceivable,
+        annotationIds: sourceAnnotationIds,
+      })
+
+      /**
+       * The tail all three targets share. `focus` pans to the result; it is
+       * skipped when the image landed in the holder the user already has
+       * selected and is looking at.
+       */
+      const commit = (holderId: TLShapeId, { focus }: { focus: boolean }) => {
         editor.select(holderId)
-        focusCanvasShape(editor, holderId, 240)
+        if (focus) focusCanvasShape(editor, holderId, 240)
         setVersions((current) => [...current, savedVersion])
         setStatus("success")
         setStatusDetail("")
+      }
+
+      if (target.kind === "beside-source" && sourceImageId && sourceBounds) {
+        const imageBounds = placeVersionBesideSource(editor, sourceImageId, toBounds(sourceBounds))
+        const { holderId, imageId } = createImageHolderWithImage(editor, savedVersion, imageBounds)
+        attachVersionLinkToImage(editor, imageId, sourceImageId, [...target.annotationIds])
+        setVersionNodeLinks(getVersionNodeLinks(editor))
+        commit(holderId, { focus: true })
         return
       }
 
-      if (selection?.kind === "holder") {
-        const holderId = selection.shapeId as TLShapeId
-        const holderBounds = editor.getShapePageBounds(holderId)
-        const holderShape = editor.getShape(holderId)
-        if (holderBounds && isImageHolderShape(holderShape)) {
-          const imageBounds = toBounds(holderBounds)
-          const imageId =
-            holderShape?.type === "frame"
-              ? createImageShape(
-                  editor,
-                  savedVersion,
-                  { x: 0, y: 0, w: imageBounds.w, h: imageBounds.h },
-                  { parentId: holderId }
-                )
-              : createImageShape(editor, savedVersion, imageBounds)
-          if (holderShape) {
-            editor.updateShape({
-              id: holderId,
-              type: holderShape.type,
-              meta: {
-                ...holderShape.meta,
-                kind: "image-holder",
-                asuiNode: "image-holder",
-                asuiMetaVersion: ASUI_META_VERSION,
-                latestImageShapeId: imageId,
-                latestVersionId: savedVersion.versionId,
-              },
-            })
-          }
-          editor.select(holderId)
-          setVersions((current) => [...current, savedVersion])
-          setStatus("success")
-          setStatusDetail("")
-          return
+      if (target.kind === "into-holder" && selectedHolderBounds) {
+        const holderId = target.holderId as TLShapeId
+        const imageBounds = toBounds(selectedHolderBounds)
+        const imageId =
+          selectedHolderShape?.type === "frame"
+            ? createImageShape(
+                editor,
+                savedVersion,
+                { x: 0, y: 0, w: imageBounds.w, h: imageBounds.h },
+                { parentId: holderId }
+              )
+            : createImageShape(editor, savedVersion, imageBounds)
+        if (selectedHolderShape) {
+          editor.updateShape({
+            id: holderId,
+            type: selectedHolderShape.type,
+            // No `generation`: a Codex result carries none of this canvas's
+            // composer state, so the holder keeps the prompt and model it was
+            // generated from.
+            meta: composeHolderMeta({
+              existingMeta: selectedHolderShape.meta,
+              imageShapeId: imageId,
+              versionId: savedVersion.versionId,
+            }),
+          })
         }
+        commit(holderId, { focus: false })
+        return
       }
 
-      const viewport = editor.getViewportPageBounds()
-      const width = Math.min(savedVersion.width, Math.max(240, viewport.w * 0.4))
-      const height = Math.max(120, width * (savedVersion.height / Math.max(1, savedVersion.width)))
-      const placement = placeRootCanvasNode(editor, {
-        x: viewport.x + viewport.w / 2 - width / 2,
-        y: viewport.y + viewport.h / 2 - height / 2,
-        w: width,
-        h: height,
-      })
+      const placement = placeRootCanvasNode(
+        editor,
+        resolveViewportCenteredPlacement({
+          image: savedVersion,
+          viewport: toBounds(editor.getViewportPageBounds()),
+        })
+      )
       const { holderId } = createImageHolderWithImage(editor, savedVersion, placement)
-      editor.select(holderId)
-      focusCanvasShape(editor, holderId, 240)
-      setVersions((current) => [...current, savedVersion])
-      setStatus("success")
-      setStatusDetail("")
+      commit(holderId, { focus: true })
     },
     [annotationAction, multiAnnotationAction, selection]
   )
@@ -7764,11 +7952,10 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       editor.markHistoryStoppingPoint("create-image-slices")
       const sourceBounds = toBounds(sourceBoundsValue)
       let slices = croppedSlices
-      const transparentSlices = croppedSlices.filter((item) => item.candidate.cropMode === "transparent")
-      if (transparentSlices.length > 0) {
+      if (requiresCutoutService(croppedSlices.map((item) => item.candidate))) {
         slices = await runWithAutoManagedCutoutService({
           run: async () => Promise.all(croppedSlices.map(async (item) => {
-            if (item.candidate.cropMode !== "transparent") return item
+            if (!needsTransparentCutout(item.candidate)) return item
             const cutoutResponse = await fetch("/api/cutout", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -7808,7 +7995,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         const version = await persistImageVersion({
           versionId: `slice-${crypto.randomUUID()}`,
           parentVersionId: session.sourceVersionId,
-          prompt: `切图：${item.candidate.name}`,
+          prompt: sliceVersionPrompt(item.candidate),
           src: item.src,
           width: item.width,
           height: item.height,
@@ -7819,23 +8006,11 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
         const { holderId, imageId } = createImageHolderWithImage(editor, version, bounds, {
           mediaInset: 0,
         })
-        const metadata: SliceMetadata = {
-          sourceHolderId: session.sourceHolderId,
-          sourceImageId: session.sourceImageId,
-          sourceVersionId: session.sourceVersionId,
-          sessionId: session.sessionId,
-          mode: session.mode ?? "manual",
-          assetType: item.candidate.assetType,
-          cropMode: item.candidate.cropMode,
-          sourceRect: {
-            x: item.candidate.x,
-            y: item.candidate.y,
-            width: item.candidate.width,
-            height: item.candidate.height,
-          },
-          sourceImageSize: { width: session.sourceWidth, height: session.sourceHeight },
+        const metadata = buildSliceMetadata({
+          source: session,
+          candidate: item.candidate,
           createdAt,
-        }
+        })
         const holder = editor.getShape<TLFrameShape>(holderId)
         const image = editor.getShape<TLImageShape>(imageId)
         if (holder) editor.updateShape({
@@ -7866,7 +8041,7 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
           type: "frame",
           meta: {
             ...sourceHolder.meta,
-            sliceResultHolderIds: [...new Set([...existingIds, ...resultHolderIds])],
+            sliceResultHolderIds: mergeSliceResultHolderIds(existingIds, resultHolderIds),
             latestSliceSessionId: session.sessionId,
           },
         })
@@ -7885,6 +8060,99 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
       setToastMessage(errorMessage(error, "切图失败"))
     }
   }, [stopSlicing])
+
+  const collectSearchableNodes = useCallback(() => {
+    const editor = editorRef.current
+    return editor ? getSearchableNodes(editor) : []
+  }, [])
+
+  /**
+   * Go to a node the search turned up.
+   *
+   * The zoom is kept where the user had it unless the node cannot fit — see
+   * `resolveSearchJump`. Selecting it as well is what makes the node obvious
+   * on arrival, since panning alone leaves it looking like any other node.
+   */
+  const jumpToSearchedNode = useCallback((nodeId: string) => {
+    const editor = editorRef.current
+    if (!editor) return
+    const shapeId = nodeId as TLShapeId
+    const pageBounds = editor.getShapePageBounds(shapeId)
+    if (!pageBounds) return
+
+    const viewport = editor.getViewportScreenBounds()
+    const jump = resolveSearchJump({
+      bounds: toBounds(pageBounds),
+      viewport: { w: viewport.w, h: viewport.h },
+      zoom: editor.getZoomLevel(),
+    })
+
+    editor.select(shapeId)
+    // `zoomToBounds` centres on the bounds for us, so `jump.center` is
+    // implicit here; what this rule decides is the zoom.
+    editor.zoomToBounds(toBounds(pageBounds), {
+      inset: 80,
+      targetZoom: jump.zoom,
+      animation: { duration: 260 },
+    })
+  }, [])
+
+  const bulkExportPlan = useMemo(
+    () => planBulkExport({ candidates: bulkExportCandidates }),
+    [bulkExportCandidates]
+  )
+
+  const cancelBulkExport = useCallback(() => {
+    bulkExportAbortRef.current?.abort()
+  }, [])
+
+  /**
+   * Read every planned file, zip it, and hand the archive to the browser.
+   *
+   * The reads are bounded and their failures collected rather than thrown, so
+   * one unreadable node costs that node and the user still gets the rest.
+   */
+  const runBulkExport = useCallback(async () => {
+    const editor = editorRef.current
+    if (!editor || bulkExportPlan.files.length === 0 || bulkExportPlan.blocked) return
+
+    const controller = new AbortController()
+    bulkExportAbortRef.current = controller
+    setBulkExportState("running")
+    setBulkExportOutcome(null)
+    setBulkExportProgress({ done: 0, total: bulkExportPlan.files.length })
+
+    try {
+      const collection = await collectExportEntries({
+        files: bulkExportPlan.files,
+        signal: controller.signal,
+        read: (file) => readBulkExportBytes(editor, file),
+        onProgress: (done, total) => setBulkExportProgress({ done, total }),
+      })
+
+      if (!collection.aborted && collection.entries.length > 0) {
+        const archive = await zipExportEntries(collection.entries)
+        triggerBlobDownload(
+          new Blob([archive as BlobPart], { type: "application/zip" }),
+          bulkExportPlan.archiveName
+        )
+      }
+      setBulkExportOutcome(describeExportOutcome(collection))
+    } catch (error) {
+      setBulkExportOutcome(
+        error instanceof Error && error.message ? `导出失败：${error.message}` : "导出失败"
+      )
+    } finally {
+      bulkExportAbortRef.current = null
+      setBulkExportProgress(null)
+      setBulkExportState("done")
+    }
+  }, [bulkExportPlan])
+
+  const dismissBulkExport = useCallback(() => {
+    setBulkExportState("idle")
+    setBulkExportOutcome(null)
+  }, [])
 
   const downloadSliceArchive = useCallback(async (sourceHolderId?: TLShapeId) => {
     const editor = editorRef.current
@@ -8303,6 +8571,9 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
           label={generationOverlay.label}
           state={generationOverlay.state}
           effect={generationOverlay.effect}
+          // Only a run this canvas started directly can be stopped here; an
+          // Agent-owned run is driven by the task list and stops from there.
+          onCancel={generationOverlay.owner === "direct" ? cancelGeneration : undefined}
         />
       )}
       {nativeTextConversionAction && (
@@ -8739,6 +9010,18 @@ export function AiCanvas({ projectId, persistenceKey }: AiCanvasProps) {
             setCodexTaskStatus("generating")
           }}
           onClose={() => setIsCodexTaskOpen(false)}
+        />
+      )}
+      <CanvasNodeSearch getNodes={collectSearchableNodes} onJump={jumpToSearchedNode} />
+      {(bulkExportCandidates.length > 1 || bulkExportState !== "idle") && (
+        <CanvasBulkExportBar
+          plan={bulkExportPlan}
+          state={bulkExportState}
+          progress={bulkExportProgress}
+          outcome={bulkExportOutcome}
+          onExport={() => void runBulkExport()}
+          onCancel={cancelBulkExport}
+          onDismiss={dismissBulkExport}
         />
       )}
       <CanvasApiConfigDialog />

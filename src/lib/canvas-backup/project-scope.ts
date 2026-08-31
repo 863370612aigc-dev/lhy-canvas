@@ -17,7 +17,17 @@ export type CanvasProjectScopeOptions = UserDataRootOptions & {
   readonly projectId?: string
 }
 
-const AREA_PARTS: Record<Exclude<UserDataArea, "asset">, readonly string[]> = {
+export type CanvasProjectArea = Exclude<UserDataArea, "asset" | "usage">
+
+/**
+ * The areas a project owns a copy of.
+ *
+ * `asset` is shared because the same image can appear in several projects, and
+ * `usage` is shared because spend is a property of the machine and its API
+ * keys, not of a project — splitting it per project would mean no page could
+ * answer "what did I spend today".
+ */
+const AREA_PARTS: Record<CanvasProjectArea, readonly string[]> = {
   current: ["data", "current"],
   backup: ["backups"],
   journal: ["data", "journals"],
@@ -33,7 +43,7 @@ export function validateCanvasProjectId(projectId?: string) {
 }
 
 export function canvasBackupAreaPath(
-  area: Exclude<UserDataArea, "asset">,
+  area: CanvasProjectArea,
   options: CanvasProjectScopeOptions = {},
 ) {
   const projectId = validateCanvasProjectId(options.projectId)
@@ -42,7 +52,7 @@ export function canvasBackupAreaPath(
 }
 
 export async function ensureCanvasBackupArea(
-  area: Exclude<UserDataArea, "asset">,
+  area: CanvasProjectArea,
   options: CanvasProjectScopeOptions = {},
 ) {
   if (!validateCanvasProjectId(options.projectId)) return ensureUserDataArea(area, options)
@@ -56,7 +66,7 @@ export async function ensureCanvasBackupArea(
 }
 
 export async function inspectCanvasBackupArea(
-  area: Exclude<UserDataArea, "asset">,
+  area: CanvasProjectArea,
   options: CanvasProjectScopeOptions = {},
 ) {
   if (!validateCanvasProjectId(options.projectId)) return inspectUserDataArea(area, options)

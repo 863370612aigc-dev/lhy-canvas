@@ -3,10 +3,14 @@ import { ZodError } from "zod"
 import { sendCodexTaskToAppServer } from "../../../lib/codex-bridge/app-server"
 import { createCodexTask } from "../../../lib/codex-tasks/schema"
 import { writeCodexTask } from "../../../lib/codex-tasks/store"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   try {
     const body = (await request.json()) as unknown
     const task = createCodexTask(body)

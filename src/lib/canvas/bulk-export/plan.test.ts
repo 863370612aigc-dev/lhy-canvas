@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  BULK_EXPORT_MAX_BYTES,
+  BULK_EXPORT_MAX_FILES,
+  BULK_EXPORT_ROW_TOLERANCE,
+  describeSkipped,
+  planBulkExport,
+  toExportFileStem,
+  type BulkExportCandidate,
+} from "./plan"
+
+const NOW = new Date("2026-04-02T10:00:00.000Z")
+
+function candidate(patch: Partial<BulkExportCandidate> = {}): BulkExportCandidate {
+  return {
+    nodeId: patch.nodeId ?? "node",
+    kind: "kind" in patch ? (patch.kind as BulkExportCandidate["kind"]) : "image",
+    ready: patch.ready ?? true,
+    ...patch,
+  }
+}
+
+const plan = (candidates: readonly BulkExportCandidate[]) =>
+  planBulkExport({ candidates, now: NOW })
+
+const names = (candidates: readonly BulkExportCandidate[]) =>
+  plan(candidates).files.map((file) => file.name)
+
+describe("what gets into the archive", () => {
+  it("takes the image and video nodes", () => {
+    const result = plan([
+      candidate({ nodeId: "a", kind: "image" }),
+      candidate({ nodeId: "b", kind: "video" }),
+    ])
+    expect(result.files.map((file) => file.nodeId)).toEqual(["a", "b"])
+    expect(result.skipped).toEqual([])
+  })
+
+  it("reports what it skipped instead of quietly leaving it out", () => {
+    // "12 selected, 9 exported" is a fact the user can act on; a zip that
+    // silently holds nine files is not.
+    const result = plan([
+      candidate({ nodeId: "a" }),
+      candidate({ nodeId: "text", kind: null }),
+      candidate({ nodeId: "pending", ready: false }),
+    ])
+    expect(result.files).toHaveLength(1)
+    expect(result.skipped).toEqual([
+      { nodeId: "text", reason: "not-media" },
+      { nodeId: "pending", reason: "not-ready" },
+    ])
+    expect(result.summary).toBe("导出 1 个文件，跳过 2 个")
+  })
+
+  it("says plainly when the selection holds nothing exportable", () => {
+    const result = plan([candidate({ nodeId: "text", kind: null })])
+    expect(result.files).toEqual([])
+    expect(result.summary).toBe("选中的节点里没有可导出的图片或视频")
+  })
+
+  it("handles an empty selection without inventing an archive", () => {
+    const result = plan([])
+    expect(result.files).toEqual([])
+    expect(result.blocked).toBeNull()
+  })
+})
+
+describe("file order", () => {
+  it("numbers files by where the nodes sit, not by click order", () => {
+    // A marquee selection has no meaningful order at all; position is what
+    // lets someone match `02-...` back to the node they can see.
+    const result = names([
+      candidate({ nodeId: "bottom", y: 900, x: 0, label: "下" }),
+      candidate({ nodeId: "top", y: 0, x: 0, label: "上" }),
+    ])
+    expect(result).toEqual(["1-上.png", "2-下.png"])
+  })
+
+  it("reads across a row before dropping to the next", () => {
+    const result = names([
+      candidate({ nodeId: "r2c1", y: 900, x: 0, label: "丙" }),
+      candidate({ nodeId: "r1c2", y: 0, x: 500, label: "乙" }),
+      candidate({ nodeId: "r1c1", y: 0, x: 0, label: "甲" }),
+    ])
+    expect(result).toEqual(["1-甲.png", "2-乙.png", "3-丙.png"])
+  })
+
+  it("treats a slightly misaligned row as one row", () => {
+    // Nodes dragged into a row are never pixel-aligned; a strict y sort would
+    // zig-zag between rows.
+    const wobble = BULK_EXPORT_ROW_TOLERANCE - 1
+    const result = names([
+      candidate({ nodeId: "right", y: 0, x: 500, label: "右" }),
+      candidate({ nodeId: "left", y: wobble, x: 0, label: "左" }),
+    ])
+    expect(result).toEqual(["1-左.png", "2-右.png"])
+  })
+
+  it("zero-pads so every file browser sorts the archive the same way", () => {
+    // Unpadded numbers put 10 between 1 and 2.
+    const many = Array.from({ length: 12 }, (_, index) =>
+      candidate({ nodeId: `n${index}`, y: index * 1000, label: `第${index}` })
+    )
+    const result = names(many)
+    expect(result[0]).toBe("01-第0.png")
+    expect(result[9]).toBe("10-第9.png")
+  })
+
+  it("does not pad a single file", () => {
+    expect(names([candidate({ label: "只有一个" })])).toEqual(["1-只有一个.png"])
+  })
+})
+
+describe("file names", () => {
+  it("names a file after its prompt", () => {
+    expect(names([candidate({ label: "赛博朋克街道" })])).toEqual(["1-赛博朋克街道.png"])
+  })
+
+  it("falls back to the node kind when there is no prompt", () => {
+    expect(names([candidate({ label: "   " })])).toEqual(["1-图片.png"])
+    expect(names([candidate({ kind: "video" })])).toEqual(["1-视频.mp4"])
+  })
+
+  it("stays unique even when two prompts are identical", () => {
+    // The position prefix is what guarantees this, so no separate de-duplication
+    // pass can drift out of step with the numbering.
+    const result = names([
+      candidate({ nodeId: "a", y: 0, label: "同一个提示词" }),
+      candidate({ nodeId: "b", y: 900, label: "同一个提示词" }),
+    ])
+    expect(new Set(result).size).toBe(2)
+  })
+
+  it("replaces path characters rather than dropping them", () => {
+    // Dropping them would collapse "a/b" and "ab" into one name.
+    expect(toExportFileStem("a/b:c*d", "image")).toBe("a-b-c-d")
+  })
+
+  it("strips characters a pasted prompt can carry invisibly", () => {
+    expect(toExportFileStem("前\u0000后\u200B", "image")).toBe("前 后")
+  })
+
+  it("never leaves a name that starts or ends with a dot or dash", () => {
+    expect(toExportFileStem("...隐藏文件...", "image")).toBe("隐藏文件")
+    expect(toExportFileStem("...", "image")).toBe("图片")
+  })
+
+  it("cuts a long prompt by code points, so an emoji is never halved", () => {
+    const stem = toExportFileStem("🎬".repeat(60), "image")
+    expect([...stem]).toHaveLength(40)
+    expect(stem.includes("�")).toBe(false)
+  })
+
+  it("takes the extension from the real media type", () => {
+    expect(names([candidate({ mimeType: "image/jpeg" })])).toEqual(["1-图片.jpg"])
+    expect(names([candidate({ kind: "video", mimeType: "video/webm" })])).toEqual([
+      "1-视频.webm",
+    ])
+  })
+
+  it("guesses sensibly when the media type is missing or unusable", () => {
+    expect(names([candidate({ mimeType: "" })])).toEqual(["1-图片.png"])
+    expect(names([candidate({ kind: "video", mimeType: "application/octet-stream" })])).toEqual(
+      ["1-视频.mp4"]
+    )
+  })
+
+  it("ignores the parameters on a media type", () => {
+    expect(names([candidate({ mimeType: "image/webp; charset=binary" })])).toEqual([
+      "1-图片.webp",
+    ])
+  })
+})
+
+describe("refusing an impossible archive", () => {
+  it("refuses too many files before reading a single byte", () => {
+    // The zip is built in memory; starting a job that kills the tab is worse
+    // than saying no.
+    const many = Array.from({ length: BULK_EXPORT_MAX_FILES + 1 }, (_, index) =>
+      candidate({ nodeId: `n${index}`, y: index })
+    )
+    const result = plan(many)
+    expect(result.blocked?.reason).toBe("too-many")
+    expect(result.files).toEqual([])
+    expect(result.summary).toContain(String(BULK_EXPORT_MAX_FILES))
+  })
+
+  it("refuses an archive too large to hold in memory", () => {
+    const result = plan([
+      candidate({ nodeId: "a", bytes: BULK_EXPORT_MAX_BYTES }),
+      candidate({ nodeId: "b", bytes: 1 }),
+    ])
+    expect(result.blocked?.reason).toBe("too-large")
+    expect(result.files).toEqual([])
+  })
+
+  it("allows an archive that sits exactly on the limits", () => {
+    const exact = Array.from({ length: BULK_EXPORT_MAX_FILES }, (_, index) =>
+      candidate({ nodeId: `n${index}`, y: index })
+    )
+    expect(plan(exact).blocked).toBeNull()
+    expect(plan([candidate({ bytes: BULK_EXPORT_MAX_BYTES })]).blocked).toBeNull()
+  })
+
+  it("still reports what it skipped when it refuses", () => {
+    const many = Array.from({ length: BULK_EXPORT_MAX_FILES + 1 }, (_, index) =>
+      candidate({ nodeId: `n${index}`, y: index })
+    )
+    const result = plan([...many, candidate({ nodeId: "text", kind: null })])
+    expect(result.skipped).toHaveLength(1)
+  })
+})
+
+describe("naming the archive", () => {
+  it("carries the date and the count, so two exports never collide silently", () => {
+    expect(plan([candidate({ nodeId: "a" }), candidate({ nodeId: "b" })]).archiveName).toBe(
+      "lhy-canvas-2026-04-02-2.zip"
+    )
+  })
+})
+
+describe("explaining the skips", () => {
+  it("groups by reason with a count, rather than listing node ids", () => {
+    const lines = describeSkipped([
+      { nodeId: "a", reason: "not-ready" },
+      { nodeId: "b", reason: "not-media" },
+      { nodeId: "c", reason: "not-ready" },
+    ])
+    expect(lines).toEqual(["2 个还没有生成结果", "1 个不是图片或视频"])
+  })
+
+  it("says nothing when nothing was skipped", () => {
+    expect(describeSkipped([])).toEqual([])
+  })
+})

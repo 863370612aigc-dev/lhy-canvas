@@ -36,7 +36,7 @@ function request(body: unknown) {
 const context = { params: Promise.resolve({ taskId: "task-run" }) }
 
 describe("/api/agent/tasks/[taskId]/run", () => {
-  it("advances one tick with public model overrides only", async () => {
+  it("advances to a yield point with public model overrides only", async () => {
     await createStoredAgentTask(
       createAgentTask({ projectId: "project-a", userInstruction: "生成海报" }, { id: "task-run" })
     )
@@ -58,7 +58,10 @@ describe("/api/agent/tasks/[taskId]/run", () => {
     )
 
     expect(response.status).toBe(200)
-    expect(payload.task.status).toBe("understanding")
+    // One request now carries the whole preparatory run and stops where the
+    // user or the browser owns the next move; a confirm-mode task stops at
+    // the confirmation.
+    expect(payload.task.status).toBe("awaiting-confirmation")
     expect(taskFile).not.toContain("reasoning-model")
     expect(taskFile).not.toContain("image-model")
     expect(taskFile).not.toContain("previous-private-message")

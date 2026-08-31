@@ -37,6 +37,7 @@ afterEach(async () => {
 function request(body: unknown) {
   return new Request("http://localhost/api/agent/skills/import", {
     method: "POST",
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   })
 }

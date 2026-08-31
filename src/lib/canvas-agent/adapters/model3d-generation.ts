@@ -57,7 +57,7 @@ Analyze the selected image before authoring geometry. Return one JSON object onl
 }
 Separate direct visual observations from uncertain hidden structure. The quality contract must name the silhouette, proportion, attachment, material, and interaction conditions that the result must satisfy. Mark people, animals, foliage, transparent objects, soft cloth, and complete environments as conditional when a primitive procedural reconstruction cannot preserve full likeness. Do not include code, markdown, URLs, or hidden reasoning.`
 
-const MODEL_SYSTEM_PROMPT = `You are the geometry authoring stage of the img2threejs workflow inside ASUI Canvas.
+const MODEL_SYSTEM_PROMPT = `You are the geometry authoring stage of the img2threejs workflow inside LHY Canvas.
 Analyze the selected reference image and return one JSON object only. The result will be interpreted as a real procedural THREE.Group, not as an image, texture cube, collage, or multiview mockup.
 
 Use this exact structure:

@@ -1,4 +1,5 @@
 import type { CanvasDataType } from "@/lib/canvas/data-graph"
+import { approximateLinkLength, resolveLinkFlow } from "@/lib/canvas/link-flow"
 
 export type CanvasNodeLink = {
   id: string
@@ -21,20 +22,39 @@ function createLinkPath(link: CanvasNodeLink) {
   }`
 }
 
+/**
+ * The three strokes that make up the travelling light.
+ *
+ * They share one dash pattern and one animation, so they move as a single
+ * band; what differs is width and blur. Stacking a wide soft bloom under a
+ * medium body under a thin bright core is what gives the band soft edges and
+ * depth — a single stroke with a hard dash edge reads as marching ants.
+ */
+const FLOW_STROKES = ["bloom", "body", "core"] as const
+
 export function CanvasNodeLinkLayer({ links }: { links: readonly CanvasNodeLink[] }) {
   if (links.length === 0) return null
 
   return (
     <svg className="video-node-link-layer" aria-hidden="true">
       {links.map((link, index) => {
+        const flow = resolveLinkFlow({
+          length: approximateLinkLength(link.source, link.target),
+          index,
+          state: link.state,
+          dataType: link.dataType,
+          selected: link.selected,
+        })
         const linkClassName = [
           link.dataType ? "is-data-link" : "is-version-link",
           link.dataType ? `is-${link.dataType}` : "",
           link.state ? `is-${link.state}` : "",
           link.selected ? "is-selected" : "",
-        ].filter(Boolean).join(" ")
+          flow.animated ? "is-flowing" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
         const path = createLinkPath(link)
-        const motionPathId = `canvas-link-path-${index}-${link.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`
 
         return (
           <g
@@ -42,26 +62,24 @@ export function CanvasNodeLinkLayer({ links }: { links: readonly CanvasNodeLink[
             className={linkClassName}
             data-link-id={link.id}
             data-link-state={link.state}
+            style={
+              {
+                "--link-flow-duration": `${flow.durationSeconds}s`,
+                "--link-flow-delay": `${flow.delaySeconds}s`,
+                "--link-flow-dash": flow.dashArray,
+                "--link-flow-intensity": String(flow.intensity),
+              } as React.CSSProperties
+            }
           >
-            <path id={motionPathId} className="video-node-link-layer__carrier" d={path} pathLength="100" />
-            <path className="video-node-link-layer__aura" d={path} pathLength="100" />
-            <path className="video-node-link-layer__flow" d={path} pathLength="100" />
-            <path
-              className="video-node-link-layer__comet"
-              d="M -18 0 C -12 -1.1 -4 -2.4 0 0 C -4 2.4 -12 1.1 -18 0 Z"
-            >
-              <animateMotion
-                dur="1.9s"
-                begin={`${-(index % 7) * 0.14}s`}
-                repeatCount="indefinite"
-                rotate="auto"
-                calcMode="linear"
-                keyPoints="0;1"
-                keyTimes="0;1"
-              >
-                <mpath href={`#${motionPathId}`} />
-              </animateMotion>
-            </path>
+            <path className="video-node-link-layer__carrier" d={path} pathLength="100" />
+            {FLOW_STROKES.map((layer) => (
+              <path
+                key={layer}
+                className={`video-node-link-layer__flow is-${layer}`}
+                d={path}
+                pathLength="100"
+              />
+            ))}
           </g>
         )
       })}

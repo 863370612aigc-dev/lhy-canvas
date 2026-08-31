@@ -2,6 +2,7 @@ import { strToU8, zipSync } from "fflate"
 import { z } from "zod"
 
 import { readCanvasAssetUrl } from "../../../../lib/canvas/asset-storage"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -40,6 +41,9 @@ async function sourceBytes(src: string) {
 }
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   try {
     const input = requestSchema.parse(await request.json())
     const original = await sourceBytes(input.original.src)

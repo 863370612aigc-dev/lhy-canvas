@@ -1,5 +1,5 @@
 {
-  "name": "asui-canvas",
+  "name": "lhy-canvas",
   "version": "2.1.3",
   "description": "Infinite-canvas AI image generation and annotation editing workspace",
   "private": true,
@@ -13,9 +13,10 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "brand:assets": "node scripts/generate-lhy-brand-assets.mjs",
     "codex:image-runner": "node scripts/codex-image-runner.mjs",
-    "asui:codex-card-server": "node mcp/asui-card-server.mjs"
+    "lhy:codex-card-server": "node mcp/lhy-card-server.mjs"
   },
   "dependencies": {
     "@assistant-ui/react": "^0.14.27",
@@ -51,11 +52,13 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.185.1",
+    "@vitest/coverage-v8": "^4.1.10",
     "eslint": "^9",
     "eslint-config-next": "16.2.9",
     "jsdom": "^27.4.0",
     "tailwindcss": "^4",
     "typescript": "^5",
+    "vite": "^8.0.16",
     "vitest": "^4.1.9"
   },
   "overrides": {

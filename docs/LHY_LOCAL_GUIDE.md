@@ -9,7 +9,30 @@
 - 上游基线：`main`，提交 `5e11c353b47fe82bdc9962bf4658005fdc873b38`
 - 本地分支：`lhy-brand`
 
-界面品牌已经替换为 LHY Canvas，但项目内部的 `asui` 数据标记、浏览器存储键和 API 路由保持不变，避免破坏上游兼容性和已有画布数据。
+品牌层已全部替换为 LHY：包名、启动器、MCP 插件与工具名、文档与提示词。以下两类**刻意保留 `asui`**，不要"顺手改干净"。
+
+### 一、持久化标识符——改了会让现存数据失效
+
+| 标识符 | 存在哪里 | 改了会怎样 |
+|---|---|---|
+| `asui-ai-image-canvas-v1` | tldraw persistence key（legacy 画布） | 原有画布全部读不出来，界面变空白 |
+| `asui-ai-image-canvas-v2:<id>` | 各项目的 persistence key | 同上，按项目失效 |
+| `asuiNode` / `asuiMetaVersion` | 每个节点的 shape meta | 所有节点失去类型标记，占位节点、生成图、视频节点全部无法识别 |
+| `asui-ai-canvas:api-config` | sessionStorage 键 | 当前标签页的 API 配置读不到 |
+| `.asui-agent/` | 磁盘目录 | 已存的 Agent 任务、上下文、Skill 全部找不到 |
+| `.asui-codex/` | 磁盘目录 | 已存的 Codex 任务队列找不到 |
+| `z.literal("asui-canvas-agent")` | 每个任务文件里的 `source` 字段 | 已存任务通不过 schema 校验 |
+| `z.literal("asui-canvas")` | Codex 任务文件的 `source` 字段 | 已存 Codex 任务通不过 schema 校验 |
+| `asui-canvas:snap-mode` 等 | localStorage 键（吸附模式、Agent 侧栏宽度与执行模式、图片默认值、每日图片提醒阈值、命令面板最近使用） | 用户的界面偏好被重置 |
+| `ASUI_AGENT_ROOT_DIR` 等环境变量 | 本机环境 | 已设置的覆盖静默失效，路径落到默认位置 |
+
+真要改，得先写迁移：读旧键 → 写新键 → 保留回退，并覆盖"旧数据在新版本里打开"的测试。属于独立任务，不是改名能顺带做的。
+
+CSS 类名（`.asui-node-frame` 等）、类型名（`AsuiFrameShapeUtil`）和常量名（`ASUI_META_VERSION`）不影响数据，但对用户不可见，改动纯属噪音，一并保留。注意 `ASUI_META_VERSION` 是**常量名**，它写出的 meta 键 `asuiMetaVersion` 属于上表，两者不要混淆。
+
+### 二、上游 MIT 归属——改了会违反许可证
+
+LHY Canvas 是 Asui Canvas（MIT）的下游构建。`LICENSE` 里的 `Copyright (c) 2026 Asui Canvas contributors`、"关于"弹窗里的"上游版本 Asui Canvas"和"基于 Asui Canvas 构建"必须保留——MIT 要求保留版权声明。
 
 ## 2. 启动与停止
 

@@ -41,6 +41,7 @@ import {
   skillMediaIntent,
 } from "./skills/identifiers"
 import { createSkillSnapshot } from "./skills/registry"
+import type { SkillSnapshot } from "./skills/schema"
 import {
   agentTaskSchema,
   type AgentInterpretation,
@@ -53,6 +54,8 @@ import {
   getStoredAgentTask,
   saveStoredAgentTask,
 } from "./task-store"
+import { MAX_TICKS_PER_REQUEST, decideNextAgentTick } from "./tick-loop"
+import { createTaskResourceCache, type TaskResourceCache } from "./task-resources"
 
 export type RunAgentTaskDependencies = {
   root?: string
@@ -67,6 +70,12 @@ export type RunAgentTaskDependencies = {
   conversationHistory?: TextModelConversationMessage[]
   now?: () => string
   createId?: (prefix: string) => string
+  /**
+   * Set by `runAgentTaskUntilYield` so the states in one request share their
+   * disk reads. Absent when a caller drives a single tick, which then reads
+   * for itself — correct either way, only slower.
+   */
+  resources?: TaskResourceCache<CanvasContextSnapshot | undefined, SkillSnapshot | undefined>
 }
 
 const TERMINAL_STATUSES = new Set([
@@ -457,8 +466,8 @@ async function understandTask(
 ): Promise<AgentInterpretation> {
   const timestamp = (dependencies.now ?? defaultNow)()
   const [context, skill] = await Promise.all([
-    loadContext(task, dependencies.root),
-    loadSkill(task, dependencies.root, timestamp),
+    loadContext(task, dependencies),
+    loadSkill(task, dependencies, timestamp),
   ])
   const creativeContext = creativeContextForTask(context)
   const intake = resolveBuiltinSkillIntake({
@@ -593,7 +602,7 @@ async function understandTask(
   }
 }
 
-async function loadContext(task: AgentTask, root?: string) {
+async function readContext(task: AgentTask, root?: string) {
   if (!task.contextSnapshotId) return undefined
   const stored = await getStoredCanvasContextSnapshot(
     task.contextSnapshotId,
@@ -605,11 +614,39 @@ async function loadContext(task: AgentTask, root?: string) {
   return stored.snapshot
 }
 
-async function loadSkill(task: AgentTask, root?: string, now?: string) {
+async function readSkill(task: AgentTask, root?: string, now?: string) {
   if (!task.skillId) return undefined
   return createSkillSnapshot(task.skillId, skillSnapshotId(task.id), root, {
     now,
   })
+}
+
+function loadContext(task: AgentTask, dependencies: RunAgentTaskDependencies) {
+  const read = () => readContext(task, dependencies.root)
+  return dependencies.resources
+    ? dependencies.resources.context(
+        `${task.id}:${task.contextSnapshotId ?? ""}`,
+        read
+      )
+    : read()
+}
+
+/**
+ * The skill for this task, read once per request.
+ *
+ * Sharing the read also settles the snapshot's `createdAt`: three separate
+ * reads produced three snapshots of the same document that differed only by
+ * the millisecond they were stamped at. One run should describe one skill.
+ */
+function loadSkill(
+  task: AgentTask,
+  dependencies: RunAgentTaskDependencies,
+  now?: string
+) {
+  const read = () => readSkill(task, dependencies.root, now)
+  return dependencies.resources
+    ? dependencies.resources.skill(`${task.id}:${task.skillId ?? ""}`, read)
+    : read()
 }
 
 async function persistTransition(
@@ -688,6 +725,49 @@ function completePreparationSteps(task: AgentTask) {
   }
 }
 
+/**
+ * Advance a task as far as one request usefully can.
+ *
+ * `runAgentTaskTick` moves exactly one status, which is what the state machine
+ * and its tests are built on; this wraps it rather than changing it. The loop
+ * stops wherever `decideNextAgentTick` says the client or the user owns the
+ * next move, so every status is still written in order and the task list still
+ * shows each step — it just no longer costs a round-trip and a pacing delay to
+ * get from one preparatory status to the next.
+ */
+export async function runAgentTaskUntilYield(
+  taskId: string,
+  dependencies: RunAgentTaskDependencies
+): Promise<AgentTask> {
+  const stored = await getStoredAgentTask(taskId, dependencies.root)
+  if (!stored) throw new AgentTaskNotFoundError(taskId)
+
+  let previousStatus = stored.task.status
+  let task = stored.task
+  let ticksUsed = 0
+  // Created here, and only here: the states of one request share their disk
+  // reads, and the next request starts from the files as they are then.
+  const scoped: RunAgentTaskDependencies = {
+    ...dependencies,
+    resources: dependencies.resources ?? createTaskResourceCache(),
+  }
+
+  for (;;) {
+    task = await runAgentTaskTick(taskId, scoped)
+    ticksUsed += 1
+
+    const decision = decideNextAgentTick({
+      status: task.status,
+      previousStatus,
+      ticksUsed,
+      maxTicks: MAX_TICKS_PER_REQUEST,
+    })
+    if (!decision.continue) return task
+
+    previousStatus = task.status
+  }
+}
+
 export async function runAgentTaskTick(
   taskId: string,
   dependencies: RunAgentTaskDependencies
@@ -732,7 +812,7 @@ export async function runAgentTaskTick(
     }
 
     if (task.status === "reading-skill") {
-      await loadSkill(task, dependencies.root, (dependencies.now ?? defaultNow)())
+      await loadSkill(task, dependencies, (dependencies.now ?? defaultNow)())
       return await persistTransition(
         task,
         task.contextSnapshotId ? "reading-canvas" : "compiling-prompt",
@@ -741,15 +821,15 @@ export async function runAgentTaskTick(
     }
 
     if (task.status === "reading-canvas") {
-      await loadContext(task, dependencies.root)
+      await loadContext(task, dependencies)
       return await persistTransition(task, "compiling-prompt", dependencies)
     }
 
     if (task.status === "compiling-prompt") {
       const timestamp = (dependencies.now ?? defaultNow)()
       const [context, skill] = await Promise.all([
-        loadContext(task, dependencies.root),
-        loadSkill(task, dependencies.root, timestamp),
+        loadContext(task, dependencies),
+        loadSkill(task, dependencies, timestamp),
       ])
       const creativeContext = creativeContextForTask(context)
       const compiledPrompt = compileGenerationPrompt({

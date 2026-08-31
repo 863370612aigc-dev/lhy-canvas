@@ -374,7 +374,7 @@ describe("compileGenerationPrompt", () => {
         {
           id: "annotation-title",
           sourceNodeId: "poster",
-          text: "标题改为阿水 AI",
+          text: "标题改为LHY AI",
           bounds: { x: 24, y: 28, w: 120, h: 54 },
           normalizedBounds: { x: 0.05, y: 0.03, w: 0.25, h: 0.2 },
         },
@@ -418,7 +418,7 @@ describe("compileGenerationPrompt", () => {
     expect(compiled.outputs[0].regionalEdits).toHaveLength(2)
     expect(compiled.outputs[0].prompt).toContain("源图片尺寸 480 × 270")
     expect(compiled.outputs[0].prompt).toContain("保持所有未标注区域不变")
-    expect(compiled.outputs[0].prompt).toContain("标题改为阿水 AI")
+    expect(compiled.outputs[0].prompt).toContain("标题改为LHY AI")
     expect(compiled.outputs[0].prompt).toContain("火箭改为红色")
     expect(compiled.outputs[0].prompt).toContain("保持品牌字体层级")
   })

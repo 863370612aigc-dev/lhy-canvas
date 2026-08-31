@@ -4,6 +4,7 @@ import type { ImageVersion } from "@/lib/canvas/types"
 import { readCanvasAssetUrl } from "../../../lib/canvas/asset-storage"
 
 import { getBirefnetServiceUrl } from "../../../lib/cutout/birefnet-service"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -73,6 +74,9 @@ function createVersion({ src, width, height }: { src: string; width: number; hei
 }
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   const body = (await request.json()) as CutoutRequest
   const serviceUrl = getBirefnetServiceUrl()
 

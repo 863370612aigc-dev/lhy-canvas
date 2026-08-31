@@ -2,12 +2,12 @@ import { readFile, readdir } from "node:fs/promises"
 import path from "node:path"
 import readline from "node:readline"
 
-const SERVER_NAME = "ASUI Canvas Card MCP"
+const SERVER_NAME = "LHY Canvas Card MCP"
 const SERVER_VERSION = "0.1.0"
-const WIDGET_URI = "ui://asui-canvas/task-card.html"
+const WIDGET_URI = "ui://lhy-canvas/task-card.html"
 const RESOURCE_MIME_TYPE = "text/html+skybridge"
-const TOOL_OPEN_CARD = "open_asui_canvas_card"
-const TOOL_LIST_TASKS = "list_asui_canvas_tasks"
+const TOOL_OPEN_CARD = "open_lhy_canvas_card"
+const TOOL_LIST_TASKS = "list_lhy_canvas_tasks"
 const TASK_ROOT = ".asui-codex"
 const TASK_STATUSES = ["queued", "received", "processing", "done", "failed"]
 const JsonRpcError = {
@@ -110,11 +110,11 @@ function normalizeCardInput(args, taskResult) {
   const sourceImageSrc = args.sourceImageSrc || context.sourceImageSrc || context.referenceImageSrc || ""
 
   return {
-    title: args.title || (mode === "video" ? "ASUI 图生视频任务" : "ASUI 生图/改图任务"),
+    title: args.title || (mode === "video" ? "LHY 图生视频任务" : "LHY 生图/改图任务"),
     mode,
     taskId: task?.id || args.taskId || "",
     status: task?.status || "draft",
-    instruction: task?.instruction || args.instruction || "根据当前 ASUI 画布上下文生成结果。",
+    instruction: task?.instruction || args.instruction || "根据当前 LHY 画布上下文生成结果。",
     prompt,
     selectedShapeIds,
     annotationIds,
@@ -131,15 +131,15 @@ function toolSchemas() {
   return [
     {
       name: TOOL_OPEN_CARD,
-      title: "Open ASUI Canvas Task Card",
+      title: "Open LHY Canvas Task Card",
       description:
-        "Render an ASUI Canvas image or video generation task as a native Codex card. Use this for ASUI canvas generation tasks, not code edits.",
+        "Render an LHY Canvas image or video generation task as a native Codex card. Use this for LHY canvas generation tasks, not code edits.",
       inputSchema: {
         type: "object",
         properties: {
           taskId: {
             type: "string",
-            description: "Optional ASUI task id from .asui-codex/tasks.",
+            description: "Optional LHY task id from .asui-codex/tasks.",
           },
           title: {
             type: "string",
@@ -186,14 +186,14 @@ function toolSchemas() {
       },
       _meta: {
         ui: { resourceUri: WIDGET_URI },
-        "openai/toolInvocation/invoking": "打开 ASUI 任务卡片",
-        "openai/toolInvocation/invoked": "ASUI 任务卡片已打开",
+        "openai/toolInvocation/invoking": "打开 LHY 任务卡片",
+        "openai/toolInvocation/invoked": "LHY 任务卡片已打开",
       },
     },
     {
       name: TOOL_LIST_TASKS,
-      title: "List ASUI Canvas Tasks",
-      description: "List recent ASUI Canvas task queue entries from the local workspace.",
+      title: "List LHY Canvas Tasks",
+      description: "List recent LHY Canvas task queue entries from the local workspace.",
       inputSchema: {
         type: "object",
         properties: {
@@ -217,7 +217,7 @@ function toolSchemas() {
 async function handleOpenCard(id, args) {
   const taskResult = args.taskId ? await findTask(args.taskId) : null
   if (args.taskId && !taskResult) {
-    sendError(id, JsonRpcError.INVALID_PARAMS, `ASUI task not found: ${args.taskId}`)
+    sendError(id, JsonRpcError.INVALID_PARAMS, `LHY task not found: ${args.taskId}`)
     return
   }
 
@@ -235,7 +235,7 @@ async function handleOpenCard(id, args) {
     content: [
       {
         type: "text",
-        text: `已渲染 ASUI 画布任务卡片。\n${summary}`,
+        text: `已渲染 LHY 画布任务卡片。\n${summary}`,
       },
     ],
     structuredContent: {
@@ -256,8 +256,8 @@ async function handleListTasks(id, args) {
       {
         type: "text",
         text: results.length
-          ? `找到 ${results.length} 个 ASUI 画布任务。`
-          : "当前没有 ASUI 画布任务。",
+          ? `找到 ${results.length} 个 LHY 画布任务。`
+          : "当前没有 LHY 画布任务。",
       },
     ],
     structuredContent: {
@@ -301,7 +301,7 @@ async function handleRequest(message) {
         version: SERVER_VERSION,
       },
       instructions:
-        "Use open_asui_canvas_card only for ASUI Canvas image or video generation tasks. Do not use it for code-change tasks.",
+        "Use open_lhy_canvas_card only for LHY Canvas image or video generation tasks. Do not use it for code-change tasks.",
     })
     return
   }
@@ -330,9 +330,9 @@ async function handleRequest(message) {
       resources: [
         {
           uri: WIDGET_URI,
-          name: "ASUI Canvas Task Card",
+          name: "LHY Canvas Task Card",
           mimeType: RESOURCE_MIME_TYPE,
-          description: "Native card UI for ASUI Canvas generation tasks.",
+          description: "Native card UI for LHY Canvas generation tasks.",
         },
       ],
     })
@@ -360,7 +360,7 @@ async function handleRequest(message) {
               },
             },
             "openai/widgetDescription":
-              "ASUI Canvas task card for image, annotation, and image-to-video generation workflows.",
+              "LHY Canvas task card for image, annotation, and image-to-video generation workflows.",
           },
         },
       ],

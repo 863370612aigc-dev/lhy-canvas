@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { TextModelInterpretationInput } from "./adapters/text-model"
 import { createStoredCanvasContextSnapshot } from "./context/store"
-import { runAgentTaskTick } from "./orchestrator"
+import { runAgentTaskTick, runAgentTaskUntilYield } from "./orchestrator"
 import { createAgentTask } from "./task-machine"
 import { createStoredAgentTask, getStoredAgentTask } from "./task-store"
 
@@ -303,7 +303,7 @@ describe("runAgentTaskTick", () => {
       },
       conversationHistory: [
         { role: "user" as const, content: "你好" },
-        { role: "assistant" as const, content: "你好，我是阿水画布 Agent。" },
+        { role: "assistant" as const, content: "你好，我是LHY 画布 Agent。" },
       ],
     }
 
@@ -1246,7 +1246,7 @@ describe("runAgentTaskTick", () => {
           {
             id: "annotation-1",
             sourceNodeId: "image-1",
-            text: "把标题改成阿水画布",
+            text: "把标题改成LHY 画布",
             bounds: { x: 20, y: 20, w: 160, h: 40 },
           },
         ],
@@ -1278,7 +1278,7 @@ describe("runAgentTaskTick", () => {
       height: 270,
     })
     expect(compiled.compiledPrompt?.outputs[0].prompt).toContain(
-      "把标题改成阿水画布"
+      "把标题改成LHY 画布"
     )
   })
 
@@ -1332,5 +1332,67 @@ describe("runAgentTaskTick", () => {
       retryable: true,
     })
     expect(JSON.stringify(stored?.task)).not.toContain("secret-value")
+  })
+})
+
+describe("runAgentTaskUntilYield", () => {
+  it("carries the whole preparatory run in one call", async () => {
+    // The same path needs four separate ticks; the browser used to pay a
+    // round-trip and a pacing delay for each one.
+    const root = await createRoot()
+    const task = createAgentTask(
+      { userInstruction: "生成一张海报", executionMode: "auto" },
+      { id: "task-until-yield", eventId: "event-created", now }
+    )
+    await createStoredAgentTask(task, root)
+    const deps = dependencies(root)
+
+    const advanced = await runAgentTaskUntilYield(task.id, deps)
+
+    expect(advanced.status).toBe("executing")
+  })
+
+  it("stops at the first generation instead of running the whole plan", async () => {
+    // Batching provider calls would stretch one request across several
+    // generations and hide per-step progress until the plan finished.
+    const root = await createRoot()
+    const task = createAgentTask(
+      { userInstruction: "生成一张海报", executionMode: "auto" },
+      { id: "task-yield-provider", eventId: "event-created", now }
+    )
+    await createStoredAgentTask(task, root)
+    const deps = dependencies(root)
+
+    await runAgentTaskUntilYield(task.id, deps)
+    expect(deps.imageAdapter.generate).not.toHaveBeenCalled()
+  })
+
+  it("leaves a finished task alone", async () => {
+    const root = await createRoot()
+    const task = createAgentTask(
+      { userInstruction: "生成一张海报", executionMode: "auto" },
+      { id: "task-yield-terminal", eventId: "event-created", now }
+    )
+    await createStoredAgentTask({ ...task, status: "completed" }, root)
+
+    const advanced = await runAgentTaskUntilYield(task.id, dependencies(root))
+    expect(advanced.status).toBe("completed")
+  })
+
+  it("writes every status on the way, so the task list still shows each step", async () => {
+    const root = await createRoot()
+    const task = createAgentTask(
+      { userInstruction: "生成一张海报", executionMode: "auto" },
+      { id: "task-yield-events", eventId: "event-created", now }
+    )
+    await createStoredAgentTask(task, root)
+
+    await runAgentTaskUntilYield(task.id, dependencies(root))
+    const stored = await getStoredAgentTask(task.id, root)
+    const statuses = stored?.task.history.map((event) => event.status) ?? []
+
+    expect(statuses).toContain("understanding")
+    expect(statuses).toContain("compiling-prompt")
+    expect(statuses).toContain("planning")
   })
 })

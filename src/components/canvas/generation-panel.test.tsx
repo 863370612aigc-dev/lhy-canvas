@@ -335,3 +335,55 @@ describe("GenerationPanel composer chips", () => {
     expect(onAnnotate).toHaveBeenCalled()
   })
 })
+
+describe("GenerationPanel request scale", () => {
+  it("tells the user what a single default run will ask for", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }} x={20} y={40} mode="image"
+        prompt="一只纸雕狐狸" status="idle" statusDetail="" referenceImages={[]}
+        onPromptChange={vi.fn()} onReferenceImagesChange={vi.fn()} onFill={vi.fn()}
+      />
+    )
+    expect(screen.getByLabelText(/^本次请求规模：/)).toBeTruthy()
+  })
+
+  it("warns that a multi-image run is that many separate requests", () => {
+    // Four images is four sequential provider calls, not one call returning
+    // four; nothing in the panel said so before.
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }} x={20} y={40} mode="image"
+        prompt="一只纸雕狐狸" status="idle" statusDetail="" referenceImages={[]}
+        imageGenerationSettings={{ count: 4 }}
+        onPromptChange={vi.fn()} onReferenceImagesChange={vi.fn()} onFill={vi.fn()}
+      />
+    )
+    expect(screen.getByLabelText(/将连续发起 4 次生成请求/)).toBeTruthy()
+    expect(screen.getByLabelText(/^本次请求规模：4 张/)).toBeTruthy()
+  })
+
+  it("stays quiet about request count for a single image", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:image", kind: "holder" }} x={20} y={40} mode="image"
+        prompt="一只纸雕狐狸" status="idle" statusDetail="" referenceImages={[]}
+        imageGenerationSettings={{ count: 1 }}
+        onPromptChange={vi.fn()} onReferenceImagesChange={vi.fn()} onFill={vi.fn()}
+      />
+    )
+    expect(screen.queryByLabelText(/将连续发起/)).toBeNull()
+  })
+
+  it("describes a video run by its length rather than by a count", () => {
+    render(
+      <GenerationPanel
+        selection={{ shapeId: "shape:video", kind: "video" }} x={20} y={40} mode="video"
+        prompt="镜头缓慢推进" status="idle" statusDetail="" referenceImages={[]}
+        videoDurationSeconds={8} videoResolution="1080p"
+        onPromptChange={vi.fn()} onReferenceImagesChange={vi.fn()} onFill={vi.fn()}
+      />
+    )
+    expect(screen.getByLabelText(/^本次请求规模：1 段 8 秒 · 1080p/)).toBeTruthy()
+  })
+})

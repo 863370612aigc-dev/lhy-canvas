@@ -5348,7 +5348,6 @@
 }
 
 .video-node-link-layer__carrier,
-.video-node-link-layer__aura,
 .video-node-link-layer__flow {
   fill: none;
   vector-effect: non-scaling-stroke;
@@ -5356,57 +5355,89 @@
   stroke-linejoin: round;
 }
 
+/* The connection itself: always present, so an edge still reads as an edge
+   between sweeps and on links that are not flowing at all. */
 .video-node-link-layer__carrier {
-  stroke: color-mix(in srgb, var(--muted-foreground) 36%, transparent);
+  stroke: color-mix(in srgb, var(--muted-foreground) 32%, transparent);
   stroke-width: 1.15;
 }
 
-.video-node-link-layer__aura {
-  stroke: currentColor;
-  stroke-width: 10;
-  opacity: 0.13;
-  filter: blur(var(--canvas-space-1-25));
-}
-
+/* One travelling band, drawn three times. The dash is expressed against
+   pathLength="100", so the lit run scales with the path rather than needing
+   per-link arithmetic; animating the offset sweeps it end to end. */
 .video-node-link-layer__flow {
   stroke: currentColor;
-  stroke-width: 2.25;
-  opacity: 0.38;
-  filter: drop-shadow(0 0 calc(var(--canvas-space-1) - var(--canvas-border-thin)) currentColor);
+  stroke-dasharray: var(--link-flow-dash, 46 54);
+  stroke-dashoffset: 100;
+  opacity: 0;
 }
 
-.video-node-link-layer__comet {
-  fill: color-mix(in srgb, currentColor 24%, white);
-  stroke: none;
-  opacity: 0.94;
-  filter:
-    drop-shadow(0 0 var(--canvas-space-1-25) currentColor)
-    drop-shadow(0 0 var(--canvas-space-3) currentColor);
+.video-node-link-layer g.is-flowing .video-node-link-layer__flow {
+  animation: canvas-link-flow var(--link-flow-duration, 2s) linear infinite;
+  animation-delay: var(--link-flow-delay, 0s);
+}
+
+/* Widest and softest, sitting under everything: this is the light spilling
+   onto the canvas rather than the line itself. */
+.video-node-link-layer__flow.is-bloom {
+  stroke-width: 13;
+  filter: blur(7px);
+  --link-flow-peak: calc(var(--link-flow-intensity, 0.72) * 0.3);
+}
+
+.video-node-link-layer__flow.is-body {
+  stroke-width: 4.5;
+  filter: blur(2px);
+  --link-flow-peak: calc(var(--link-flow-intensity, 0.72) * 0.62);
+}
+
+/* The bright thread down the middle. Kept thin: the brightness comes from the
+   layers beneath it, not from making this heavy. */
+.video-node-link-layer__flow.is-core {
+  stroke-width: 1.6;
+  stroke: color-mix(in srgb, currentColor 55%, white);
+  --link-flow-peak: var(--link-flow-intensity, 0.72);
+}
+
+/* Fading in and out inside the sweep is what keeps the band from arriving as
+   a hard dash edge; the light gathers, passes, and dissolves. */
+@keyframes canvas-link-flow {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0;
+  }
+  18% {
+    opacity: var(--link-flow-peak, 0.7);
+  }
+  76% {
+    opacity: var(--link-flow-peak, 0.7);
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+/* A link that is not flowing keeps a still, dim presence rather than
+   disappearing: the edge still exists, it just is not carrying anything. */
+.video-node-link-layer g:not(.is-flowing) .video-node-link-layer__flow.is-body {
+  opacity: calc(var(--link-flow-intensity, 0.34) * 0.5);
+  stroke-dasharray: none;
 }
 
 .video-node-link-layer g.is-selected .video-node-link-layer__carrier {
-  stroke: color-mix(in srgb, currentColor 64%, transparent);
+  stroke: color-mix(in srgb, currentColor 60%, transparent);
+  stroke-width: 1.4;
 }
 
-.video-node-link-layer g.is-selected .video-node-link-layer__aura {
-  opacity: 0.24;
-}
-
-.video-node-link-layer g.is-selected .video-node-link-layer__flow {
-  stroke-width: 3;
-  opacity: 0.72;
-}
-
-.video-node-link-layer g.is-selected .video-node-link-layer__comet {
-  opacity: 1;
-  filter:
-    drop-shadow(0 0 var(--canvas-space-2) currentColor)
-    drop-shadow(0 0 var(--canvas-space-4) currentColor);
-}
-
-.video-node-link-layer .is-data-link.is-stale .video-node-link-layer__comet,
-.video-node-link-layer .is-data-link.is-missing .video-node-link-layer__comet {
-  opacity: 0.46;
+@media (prefers-reduced-motion: reduce) {
+  .video-node-link-layer g.is-flowing .video-node-link-layer__flow {
+    animation: none;
+  }
+  .video-node-link-layer g.is-flowing .video-node-link-layer__flow.is-body {
+    opacity: calc(var(--link-flow-intensity, 0.72) * 0.5);
+    stroke-dasharray: none;
+  }
 }
 
 .generation-panel-status-message.is-missing {
@@ -5564,10 +5595,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .video-node-link-layer__comet {
-    display: none;
-  }
-
   .canvas-data-port,
   .canvas-data-port__dot,
   .text-node-card__starter button,
@@ -5814,4 +5841,34 @@
   .canvas-agent-reopen-handle {
     transition: none;
   }
+}
+
+.canvas-generation-status-overlay__cancel {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 1;
+  padding: 4px 10px;
+  border: 1px solid rgb(255 255 255 / 0.28);
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.55);
+  color: rgb(255 255 255 / 0.92);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+.canvas-generation-status-overlay__cancel:hover {
+  background: rgb(0 0 0 / 0.72);
+  border-color: rgb(255 255 255 / 0.45);
+}
+
+.canvas-generation-status-overlay__cancel:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.8);
+  outline-offset: 2px;
+}
+
+.generation-panel-status-message.is-scale {
+  color: rgb(255 255 255 / 0.5);
 }

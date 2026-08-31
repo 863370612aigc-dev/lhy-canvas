@@ -7,6 +7,7 @@ import { promisify } from "node:util"
 import { z } from "zod"
 
 import { readCanvasAssetUrl } from "../../../lib/canvas/asset-storage"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -89,7 +90,7 @@ async function chooseDirectory() {
   }
   const { stdout } = await execFileAsync("/usr/bin/osascript", [
     "-e",
-    'POSIX path of (choose folder with prompt "选择 ASUI 无限画布工作空间")',
+    'POSIX path of (choose folder with prompt "选择 LHY 无限画布工作空间")',
   ])
   const selected = stdout.trim()
   if (!selected) throw Object.assign(new Error("没有选择工作空间文件夹"), {
@@ -174,6 +175,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   try {
     const input = requestSchema.parse(await request.json())
     if (input.action === "choose") {

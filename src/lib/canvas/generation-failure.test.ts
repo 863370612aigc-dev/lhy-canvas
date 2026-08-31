@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  GENERATION_CANCELLED_MESSAGE,
   GenerationRequestError,
   classifyGenerationFailure,
   classifyThrownGenerationFailure,
+  isGenerationCancellation,
+  resolveGenerationOutcome,
 } from "./generation-failure"
 
 describe("generation failure classification", () => {
@@ -108,5 +111,48 @@ describe("generation failure classification", () => {
       expect(failure.message.trim()).not.toBe("")
       expect(failure.nextStep.trim()).not.toBe("")
     }
+  })
+})
+
+describe("generation cancellation", () => {
+  const abortError = () => {
+    const controller = new AbortController()
+    controller.abort()
+    return controller.signal.reason as unknown
+  }
+
+  it("recognises a run the user stopped", () => {
+    expect(isGenerationCancellation(abortError())).toBe(true)
+  })
+
+  it("does not mistake a real failure for a cancellation", () => {
+    expect(isGenerationCancellation(new Error("fetch failed"))).toBe(false)
+    expect(isGenerationCancellation(new GenerationRequestError("配额不足", 429))).toBe(false)
+    expect(isGenerationCancellation(undefined)).toBe(false)
+    expect(isGenerationCancellation("aborted")).toBe(false)
+  })
+
+  it("reports a cancellation as cancelled rather than as a network fault", () => {
+    // The abort rejection reads like a connection problem; classifying it
+    // would tell the user to check their network over their own click.
+    const outcome = resolveGenerationOutcome(abortError())
+    expect(outcome.kind).toBe("cancelled")
+    expect(outcome).toEqual({ kind: "cancelled", message: GENERATION_CANCELLED_MESSAGE })
+  })
+
+  it("still classifies a genuine failure", () => {
+    const outcome = resolveGenerationOutcome(new GenerationRequestError("配额不足", 429))
+    expect(outcome.kind).toBe("failed")
+    if (outcome.kind === "failed") {
+      expect(outcome.failure.kind).toBe("rate-limit")
+      expect(outcome.failure.retryable).toBe(true)
+    }
+  })
+
+  it("treats an aborted run as something the user may simply run again", () => {
+    // Nothing is wrong, so the node goes back to idle and the same request
+    // stays available; there is no failure to explain away.
+    const outcome = resolveGenerationOutcome(abortError())
+    expect(outcome.kind === "cancelled" && outcome.message).toBe(GENERATION_CANCELLED_MESSAGE)
   })
 })

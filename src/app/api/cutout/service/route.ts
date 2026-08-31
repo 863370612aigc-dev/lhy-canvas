@@ -3,6 +3,7 @@ import {
   startBirefnetService,
   stopBirefnetService,
 } from "../../../../lib/cutout/birefnet-service"
+import { validateJsonSameOriginWrite } from "@/lib/server/request-security"
 
 export const runtime = "nodejs"
 
@@ -15,6 +16,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const rejected = validateJsonSameOriginWrite(request)
+  if (rejected) return rejected
+
   const body = (await request.json().catch(() => ({}))) as ServiceActionRequest
 
   try {

@@ -245,15 +245,22 @@ describe("stored canvas backup creation and history", () => {
       { reason: "manual", expectedRevision: state.revision },
       fixture.options
     )
-    const failureOptions = process.platform === "win32"
-      ? {
+    // A read-only directory does not stop every caller: Windows ignores the
+    // POSIX mode, and root bypasses the permission bits outright (which is how
+    // this runs in a container). Where the mode cannot produce the failure,
+    // inject it instead — the assertion below is the same either way.
+    const canDenyWritesByMode =
+      process.platform !== "win32" &&
+      (typeof process.getuid !== "function" || process.getuid() !== 0)
+    const failureOptions = canDenyWritesByMode
+      ? fixture.options
+      : {
           ...fixture.options,
           beforeBackupArchivePublish: () => {
-            throw new Error("injected Windows read-only backup target")
+            throw new Error("injected read-only backup target")
           },
         }
-      : fixture.options
-    if (process.platform !== "win32") await chmod(manualDirectory, 0o500)
+    if (canDenyWritesByMode) await chmod(manualDirectory, 0o500)
     try {
       await expect(
         createStoredCanvasBackup(
@@ -262,7 +269,7 @@ describe("stored canvas backup creation and history", () => {
         )
       ).rejects.toMatchObject({ code: "backup-write-failed", status: 500 })
     } finally {
-      if (process.platform !== "win32") await chmod(manualDirectory, 0o700)
+      if (canDenyWritesByMode) await chmod(manualDirectory, 0o700)
     }
   })
 

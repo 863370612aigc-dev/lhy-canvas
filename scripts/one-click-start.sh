@@ -5,16 +5,16 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-PORT="${ASUI_CANVAS_PORT:-3001}"
-HOST="${ASUI_CANVAS_HOST:-localhost}"
+PORT="${LHY_CANVAS_PORT:-3001}"
+HOST="${LHY_CANVAS_HOST:-localhost}"
 URL="http://${HOST}:${PORT}/"
 
 log() {
-  printf '\n[ASUI Canvas] %s\n' "$1"
+  printf '\n[LHY Canvas] %s\n' "$1"
 }
 
 fail() {
-  printf '\n[ASUI Canvas] 启动失败：%s\n' "$1" >&2
+  printf '\n[LHY Canvas] 启动失败：%s\n' "$1" >&2
   exit 1
 }
 
@@ -106,7 +106,7 @@ open_browser_when_ready() {
       fi
       sleep 1
     done
-    printf '\n[ASUI Canvas] 页面尚未响应，请手动打开 %s\n' "$URL"
+    printf '\n[LHY Canvas] 页面尚未响应，请手动打开 %s\n' "$URL"
   ) &
 }
 

@@ -34,13 +34,13 @@ export type CodexBridgeResult = {
 }
 
 export function buildCodexCardOpenInstruction(taskId: string) {
-  return `请调用 ASUI Canvas Card 工具 open_asui_canvas_card，并传入 taskId: ${taskId}。只打开任务卡片，不执行代码修改。`
+  return `请调用 LHY Canvas Card 工具 open_lhy_canvas_card，并传入 taskId: ${taskId}。只打开任务卡片，不执行代码修改。`
 }
 
 export function buildCodexTaskMessage(task: CodexTask) {
   const context = task.canvasContext
   const lines = [
-    "ASUI 画布任务卡片",
+    "LHY 画布任务卡片",
     "",
     `任务 ID：${task.id}`,
     "任务类型：生图/改图",
@@ -76,7 +76,7 @@ export async function sendCodexTaskToAppServer(task: CodexTask): Promise<CodexBr
   try {
     await client.initialize()
     const thread = await client.startThread()
-    await client.setThreadName(thread.id, "ASUI 画布任务")
+    await client.setThreadName(thread.id, "LHY 画布任务")
     const turn = await client.startTaskTurn(thread.id, task)
     await client.waitForTurnCompleted(60_000).catch(() => null)
 
@@ -97,7 +97,7 @@ export async function sendCodexTaskToAppServer(task: CodexTask): Promise<CodexBr
       message.includes("failed to connect") ||
       message.includes("No such file or directory")
     ) {
-      throw new Error("Codex 桌面桥接未连接：当前没有可用的 Codex app-server daemon，网页任务已备份到本地队列，可稍后用 ASUI 卡片工具打开。")
+      throw new Error("Codex 桌面桥接未连接：当前没有可用的 Codex app-server daemon，网页任务已备份到本地队列，可稍后用 LHY 卡片工具打开。")
     }
     if (message.includes("Codex app-server 请求超时：initialize")) {
       throw new Error(
@@ -141,7 +141,7 @@ class CodexAppServerClient {
     await this.request("initialize", {
       clientInfo: {
         name: "asui_canvas",
-        title: "ASUI Canvas",
+        title: "LHY Canvas",
         version: "0.1.0",
       },
       capabilities: {

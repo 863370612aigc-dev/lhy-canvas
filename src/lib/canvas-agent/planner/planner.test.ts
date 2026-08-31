@@ -44,7 +44,7 @@ describe("createAgentPlan", () => {
     compiled.outputs[0].regionalEdits = [
       {
         annotationId: "annotation-1",
-        instruction: "标题改为阿水 AI",
+        instruction: "标题改为LHY AI",
         region: { x: 0.1, y: 0.1, w: 0.3, h: 0.2 },
       },
     ]

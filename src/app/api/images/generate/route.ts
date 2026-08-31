@@ -10,6 +10,8 @@ import { normalizeImageModelName } from "../../../../lib/canvas/api-config"
 import { resolveProviderConfig } from "../../../../lib/server/provider-config"
 import { providerUpstreamErrorMessage } from "../../../../lib/server/provider-upstream-error"
 import { validateJsonSameOriginWrite } from "../../../../lib/server/request-security"
+import { createUsageRecord } from "../../../../lib/canvas/usage-record"
+import { appendUsageRecord } from "../../../../lib/server/usage-ledger"
 
 const publicImageSourceSchema = z.string().max(20_000_000)
 const imageBoundsSchema = z.object({
@@ -910,6 +912,32 @@ async function requestImageGeneration({
   }
 }
 
+/**
+ * One image request, one ledger line.
+ *
+ * The client asks for several images by making several of these requests, so
+ * counting one per call is the same as counting images — and stays true if the
+ * client ever batches, because the provider still returns one image per call.
+ */
+async function noteImageUsage(input: {
+  readonly outcome: "succeeded" | "failed" | "rejected"
+  readonly model?: string
+  readonly provider?: string
+  readonly width?: number
+  readonly height?: number
+}) {
+  await appendUsageRecord(
+    createUsageRecord({
+      modality: "image",
+      outcome: input.outcome,
+      model: input.model,
+      provider: input.provider,
+      detail:
+        input.width && input.height ? `${input.width}x${input.height}` : undefined,
+    })
+  )
+}
+
 export async function POST(request: Request) {
   const rejected = validateJsonSameOriginWrite(request)
   if (rejected) return rejected
@@ -930,16 +958,19 @@ export async function POST(request: Request) {
   const model = normalizeImageModelName(body.model ?? serverConfig?.model ?? "") || "gpt-image-1"
   const prompt = body.prompt?.trim()
   if (!prompt) {
+    await noteImageUsage({ outcome: "rejected", model })
     return Response.json({ error: "生成提示词不能为空" }, { status: 400 })
   }
   const width = Math.max(1, Math.round(body.width ?? 1024))
   const height = Math.max(1, Math.round(body.height ?? 1024))
 
   if (!baseUrl || !apiKey) {
+    await noteImageUsage({ outcome: "rejected", model, width, height })
     return Response.json({ error: "缺少 Base URL 或 API Key" }, { status: 400 })
   }
 
   if (serverConfig?.protocol === "vertex-express" && /^imagen-/i.test(model)) {
+    await noteImageUsage({ outcome: "rejected", model, width, height })
     return Response.json(
       {
         error: "Vertex Express 当前仅支持 Gemini 图片模型；Imagen 需要标准 Vertex 项目/区域认证。",
@@ -965,6 +996,7 @@ export async function POST(request: Request) {
       })()
     : imageEndpointFor(baseUrl)
   if (!endpoint) {
+    await noteImageUsage({ outcome: "rejected", model, width, height })
     return Response.json({ error: "Base URL 必须是 http/https 地址，不能填写 API Key" }, { status: 400 })
   }
 
@@ -984,6 +1016,7 @@ export async function POST(request: Request) {
       ).filter((src): src is string => Boolean(src))
     }
   } catch {
+    await noteImageUsage({ outcome: "rejected", model, provider, width, height })
     return Response.json(
       { error: "无法安全读取画布参考素材" },
       { status: 500 }
@@ -1017,6 +1050,7 @@ export async function POST(request: Request) {
       quality: body.quality,
     })
   } catch (error) {
+    await noteImageUsage({ outcome: "failed", model, provider, width, height })
     const detail = error instanceof Error ? error.message : ""
     return Response.json(
       {
@@ -1040,6 +1074,8 @@ export async function POST(request: Request) {
       ...debug,
       status: result.upstream.status,
     })
+    // The provider ran, so this counts as spend even though nothing came back.
+    await noteImageUsage({ outcome: "failed", model, provider, width, height })
 
     const isVertex = provider === "vertex-express" || provider === "vertex-project"
     const fallbackError = isVertex && (result.upstream.status === 401 || result.upstream.status === 403)
@@ -1061,6 +1097,7 @@ export async function POST(request: Request) {
   const image = extractImageResult(result.payload)
 
   if (!image?.src) {
+    await noteImageUsage({ outcome: "failed", model, provider, width, height })
     const chatCompletionHint =
       result.payload.object === "chat.completion"
         ? "；模型返回了聊天响应而不是图片，请确认模型支持 OpenRouter Image API 的图片输出"
@@ -1073,6 +1110,7 @@ export async function POST(request: Request) {
     )
   }
 
+  await noteImageUsage({ outcome: "succeeded", model, provider, width, height })
   console.info("[asui-image-generate] upstream success", {
     provider,
     model,

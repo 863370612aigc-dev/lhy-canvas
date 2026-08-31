@@ -119,6 +119,7 @@ describe("canvas workspace route", () => {
     const response = await POST(
       new Request("http://localhost/api/canvas-workspace", {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           action: "write-asset",
           kind: "image",
@@ -130,6 +131,7 @@ describe("canvas workspace route", () => {
     const legacyResponse = await POST(
       new Request("http://localhost/api/canvas-workspace", {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           action: "write-asset",
           kind: "image",
@@ -164,6 +166,7 @@ describe("canvas workspace route", () => {
     const response = await POST(
       new Request("http://localhost/api/canvas-workspace", {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           action: "write-asset",
           kind: "image",

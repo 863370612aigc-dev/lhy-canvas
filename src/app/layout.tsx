@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "tldraw/tldraw.css";
+import { CommandPalette } from "@/components/command-palette/command-palette";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
 
@@ -32,7 +33,13 @@ export default function RootLayout({
       style={{ colorScheme: "dark" }}
     >
       <body className="min-h-full flex flex-col">
-        <TooltipProvider>{children}</TooltipProvider>
+        {/* Mounted once for the whole app: a shortcut that works on some
+            screens and not others is worse than no shortcut, because the user
+            has to remember where they are before pressing it. */}
+        <TooltipProvider>
+          {children}
+          <CommandPalette />
+        </TooltipProvider>
       </body>
     </html>
   );
