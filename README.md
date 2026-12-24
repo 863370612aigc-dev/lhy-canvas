@@ -1,6 +1,36 @@
-# 阿水画布 Asui Canvas
+# LHY Canvas
 
-一个面向 AI 图像创作的无限画布工作台。在同一张画布上完成生图、直接批注、局部精确修改与版本追溯，让图像迭代像在设计稿上改稿一样直观。
+Plan shots, annotate frames and recover interrupted edits in a local canvas workspace.
+
+[@863370612aigc-dev](https://github.com/863370612aigc-dev) maintains this downstream edition of
+[Asui Canvas](docs/LHY_LOCAL_GUIDE.md) on the `lhy-brand` branch.
+
+[Upstream baseline](https://github.com/863370612aigc-dev/lhy-canvas/commit/5e11c353b47fe82bdc9962bf4658005fdc873b38) · [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+在同一张本地画布上拆分脚本、修改分镜、生成图片和视频。LHY 版保留了阿水画布的来源与许可，重点处理返工时容易出错的细节。
+
+## Retry a missing shot without an API key
+
+Imagine that frames 01 and 03 are ready while frame 02 is still rendering.
+You edit the video prompt for shot 03. When frame 02 arrives, running the planner again
+should create a video node **only for shot 02**. Both existing nodes should keep their
+original numbers, and shot 03 should keep your edit.
+
+Use Node 24 and pnpm 11 from the repository root. The test runs locally after installation.
+It uses the actual planning functions without rendering media or calling a model.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec vitest run examples/storyboard-retry.test.ts --reporter=verbose
+```
+
+[Read the three-shot example](examples/storyboard-retry.test.ts) · [Video planner](src/lib/canvas/storyboard-video-plan.ts) · [Recovery tests](src/lib/canvas-backup/restore.test.ts)
+
+| 场景 | LHY 版的处理 | 可核对的改动 |
+| --- | --- | --- |
+| 第 2 镜还没出图 | 先处理 01 和 03，保留原镜号 | [分镜编号回归测试](https://github.com/863370612aigc-dev/lhy-canvas/commit/0df56880d7a6b9ad5140973eb16a2881bd3ea843) |
+| 恢复备份时程序退出 | 记录恢复阶段，支持继续或回滚 | [两阶段恢复](https://github.com/863370612aigc-dev/lhy-canvas/commit/a645b09f6f1fcfae1261510ba72da0b7469c5d61) |
+| 重新打开已提交的视频任务 | 优先读取任务记录的模型、时长和分辨率 | [参数恢复规则](src/lib/canvas/video-generation-parameters.ts) |
 
 ## 核心能力
 
@@ -11,40 +41,33 @@
 - 版本链路：新版本保留在画布中，不覆盖原图，方便对比和回溯。
 - Canvas Agent：在右侧工作栏把自然语言目标编译为可恢复的多步骤图片、改图和图生视频任务。
 - 备份与恢复：一键导出带校验的画布备份包，导入前先预览，恢复中断后可明确继续或回滚。
-- 本地演示模式：无 API 配置也能体验完整交互流程。
+- 无需 API Key 即可运行上面的分镜示例，或在本地查看项目与画布。
 
 ## 快速开始
 
-### 一键启动（推荐）
+### Windows 本机启动
 
-- macOS：双击项目根目录的 `Start ASUI Canvas.command`。
-- Windows：双击项目根目录的 `Start ASUI Canvas.bat`。
-- 终端用户也只需执行 `npm run start:one-click`。
+推荐使用 Node.js 24 和 pnpm 11。项目的 Node.js 版本范围为 `^20.19.0 || >=22.12.0`。
+双击根目录的 `Start LHY Canvas.bat`。启动器使用 pnpm 或 Corepack，按锁文件安装依赖，再构建和启动本机服务。
+首次安装和构建需要联网。没有配置模型也能打开项目首页。
 
-启动器会自动检查 Node.js、首次安装项目依赖、创建安全的 `.env.local` 默认文件，并在浏览器中打开画布。地址为 `http://localhost:3001`。Windows 启动器固定使用该端口，不会自动顺延——浏览器按“协议 + 主机 + 端口”隔离画布数据，换端口会得到一张空画布；端口被其他程序占用时会明确报错并停止。macOS 启动器目前仍会顺延到下一个可用端口。若本地依赖锁文件不同步，启动器会自动修复依赖安装。
+浏览器请使用 `http://localhost:3001`。更换协议、主机名或端口可能让同一浏览器显示不同的本地数据。
+如果已有其他服务占用 3001，先检查占用情况。更新前请手动导出备份。
 
-日常使用不需要手动执行 `npm install`、创建 `.env` 或填写环境变量。macOS 若未安装 Node.js 且已安装 Homebrew，启动器会尝试自动安装；其他情况只需先安装一次 Node.js，之后始终双击启动即可。
+### 从终端运行
 
-运行环境要求 Node.js `^20.19.0 || >=22.12.0`（20.19.0 及以上的 20.x，或 22.12.0 及以上；21.x 与 22.0–22.11 不受支持）。这是锁定依赖中最严格的一条要求，启动器会在安装依赖和构建之前先检查并给出明确的升级提示。
+在项目根目录用上面的命令安装依赖，然后执行下面两行。上面的分镜示例可以在 Linux 运行，无需保存模型连接。模型连接面板的加密保存功能仅支持 Windows，详见[本机说明](docs/LHY_LOCAL_GUIDE.md)。
 
-图片、视频和 Agent 的 API Key 也不需要写入环境文件：需要真实生成时，直接在应用内的「API 配置」面板填写即可。未填写时仍可使用本地演示模式。
-
-### 开发者命令
-
-只有二次开发时才需要使用以下命令：
-
-```bash
-npm run dev -- --port 3001
-npm run lint
-npm test
-npm run build
+```sh
+pnpm run build
+pnpm run start --hostname 127.0.0.1 --port 3001
 ```
 
 ## 使用流程
 
-1. 点击顶部的「新建生图节点」。
+1. 在首页选择「创建新项目」或打开已有项目，再选择「新建图片节点」。
 2. 设置画布宽高，选中占位节点。
-3. 输入提示词，点击「Fill Image Holder」生成图片。
+3. 如需实际出图，先设置可用的图像模型连接，再输入提示词并点击「生成图片」。
 4. 选中图片后点击「AI 标注」，在需要修改的位置输入要求。
 5. 点击批注旁的「生成」，得到一个可对比的新版本。
 
@@ -70,17 +93,13 @@ npm run build
 
 ## API 配置与密钥安全
 
-点击顶部「阿水画布」打开 API 配置，填写 OpenAI 兼容接口或 OpenRouter 的 Base URL、API Key 和图像模型名称。
+需要真实生成时，从「API 设置」进入连接面板，选择用途并按服务商要求填写配置。模型检测和生成可能产生费用。
 
-- API Key 只存在当前浏览器标签的 `sessionStorage` 中。
-- 关闭标签页后会话配置自动失效。
-- 旧版本可能写入的持久化 Key 会在页面启动时自动删除。
-- 不要将真实 Key 写入源码、README 或提交到 Git。
-- 公网部署建议改为服务端密钥管理和用户鉴权，不要对外开放无保护的生图代理接口。
+在 Windows 下，本机服务可以加密保存模型连接。关闭浏览器标签页不会删除已保存的连接。
+移除时请在面板中选择对应连接并点击「删除当前连接」。若使用环境变量，还需单独管理该配置。
+请勿提交密钥、连接文件、个人素材、画布备份或包含用户信息的日志。仅在可信本机使用。
 
-未配置 API 时，项目使用本地演示生成器，不会请求外部模型。
-
-Canvas Agent 的任务、画布上下文快照和导入的 Skill 分别保存在项目根目录的 `.asui-agent/tasks/`、`.asui-agent/contexts/` 和 `.asui-agent/skills/`。该目录已被 Git 忽略。API Key 不会写入 `.asui-agent/`，只会存在当前标签页的 `sessionStorage` 并随执行请求临时传递。
+[连接存储实现](src/lib/server/provider-config.ts) · [图像请求检查](src/app/api/images/generate/route.ts)
 
 ## 技术栈
 
@@ -93,13 +112,19 @@ Canvas Agent 的任务、画布上下文快照和导入的 Skill 分别保存在
 
 架构、数据流、标注定位策略和安全边界见 [技术实现方案](docs/TECHNICAL_DESIGN.md)。
 
-## 开发命令
+## Development and feedback
 
-```bash
-npm run lint
-npm test
-npm run build
+```sh
+pnpm run lint
+pnpm exec tsc --noEmit
+pnpm exec vitest run
+pnpm run build
 ```
+
+For a reproducible bug, [open an issue in this repository](https://github.com/863370612aigc-dev/lhy-canvas/issues/new).
+Include your OS, Node and pnpm versions, branch or commit, the smallest steps to repeat it, and expected vs. actual behavior.
+For a shot-planning issue, the three-shot example above is a useful starting point.
+Use synthetic inputs and remove credentials, local paths and client material. Please include a regression test with fixes where practical.
 
 ## 授权说明
 
