@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>LHY Canvas · 01 / 03</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10181d;color:#f7f5eb;font:16px/1.55 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+main{width:min(100% - 32px,796px);margin:0 auto;padding:22px 0 36px}
+nav,header,.actions,footer,.legend{display:flex;align-items:center;justify-content:space-between;gap:12px}
+nav{padding-bottom:16px;border-bottom:1px solid #314047}
+.brand{display:flex;align-items:center;gap:10px;letter-spacing:.02em;font-weight:700}
+.brand svg{width:28px;height:28px}header{margin:26px 0 6px}
+.eyebrow,.count,.index,small{font:600 12px/1.5 ui-monospace,monospace;letter-spacing:.08em}
+.eyebrow,.index{color:#a1e7d0}.count,.sub,footer,details{color:#a4b6bb}
+h1{font-size:clamp(25px,5.3vw,39px);letter-spacing:-.035em;line-height:1.25;margin:8px 0 12px}
+p{margin:0}.sub{font-size:15px;max-width:64ch}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(6px,2vw,14px);margin:22px 0}
+article{background:#19252c;border-radius:12px;border:1px solid #334149;overflow:hidden}
+article[data-action="skip"]{border:1px dashed #6e797c}
+article[data-action="skip"] svg{opacity:.26;filter:grayscale(1)}
+article svg{display:block;width:100%;height:auto}
+.caption{padding:11px 13px 12px}
+.legend{gap:2px}.label{font-size:15px;font-weight:600;line-height:1.25;min-height:2.5em;margin:4px 0 6px;overflow-wrap:anywhere}
+.state{color:#a1e7d0;font-size:13px}.id{font:12px ui-monospace,monospace;margin-top:5px;color:#a4b6bb}
+[data-action="skip"] .state,[data-action="skip"] .index{color:#eac390}
+.operation{border:1px solid #35434b;border-radius:16px;background:#162126;padding:clamp(14px,3.5vw,24px)}
+label{display:block;font-weight:650;font-size:15px}
+textarea{display:block;width:100%;resize:vertical;font:inherit;line-height:1.45;min-height:72px;margin:10px 0 14px;padding:11px 12px;color:#f6f6ee;background:#10181d;border:1px solid #43535b;border-radius:9px}
+button{font:inherit;cursor:pointer;padding:8px 15px;min-height:42px;background:transparent;border:1px solid #43535b;border-radius:10px;color:inherit}
+button:hover{border-color:#a1e7d0}button:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid #ffca8b;outline-offset:3px}
+#language{font-size:14px;min-height:38px}#retry{flex:1;background:#a1e7d0;border-color:#a1e7d0;color:#0e2822;font-weight:700}
+#retry:hover{background:#bef5e2}#reset{color:#cedbda}
+.status{margin-top:20px;border-top:1px solid #344147;padding-top:15px}
+#summary{font-weight:650;color:#c1edda}
+#resultPrompt{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+#outputLabel{display:block;font-size:13px;color:#a4b6bb;margin:12px 0 4px}
+footer{font-size:13px;flex-wrap:wrap;margin-top:20px;align-items:baseline}
+a{color:#c2d8d3;text-underline-offset:4px}
+details{margin-top:12px;font-size:13px}summary{cursor:pointer}details p{margin:8px 0}pre{white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace}
+@media(max-width:530px){main{width:calc(100% - 24px);padding-top:14px}header{margin:18px 0 6px}.caption{padding:8px}.label{font-size:13px}.state,.id,.count,.index,small{font-size:11px}.grid{margin:16px 0}.actions{gap:8px}button{font-size:14px;padding:8px 12px}.sub{font-size:14px}.status{font-size:14px}footer{gap:9px}}
+</style>
+</head>
+<body>
+<main>
+<nav>
+  <div class="brand">
+    <svg viewBox="0 0 30 30" aria-hidden="true"><g fill="none" stroke="#a1e7d0" stroke-width="2"><rect x="2" y="3" width="18" height="18" rx="4"/><rect x="10" y="10" width="18" height="17" rx="4" fill="#10181d"/><path d="M15 21l4-5 5 5"/></g></svg>
+    LHY Canvas
+  </div>
+  <button id="language">English</button>
+</nav>
+<header><span class="eyebrow">STORYBOARD / 01</span><span class="count" id="pass"></span></header>
+<h1 id="heading"></h1>
+<p id="intro" class="sub"></p>
+<noscript>请在启用 JavaScript 的浏览器中打开此文件。 Open this file in a browser with JavaScript enabled.</noscript>
+<section class="grid" aria-label="Shots 01, 02, 03">
+  <article id="shot1">
+    <svg viewBox="0 0 220 126" aria-hidden="true">
+      <defs><linearGradient id="dawn" x2="0%" y2="100%"><stop stop-color="#65849a"/><stop offset="1" stop-color="#f6d8ae"/></linearGradient></defs>
+      <path fill="url(#dawn)" d="M0 0h220v126H0z"/><circle cx="160" cy="44" r="17" fill="#ffdb9d"/>
+      <path fill="#789197" d="M0 55 40 32 87 55 105 49 140 59 205 43 220 48V90H0Z"/>
+      <path fill="#4c6a73" d="M0 72 29 57 66 76 105 64 147 77 220 59V99H0Z"/>
+      <path fill="#254552" d="M0 80Q88 72 132 78L220 65V94H184Q160 50 129 94H101Q76 58 51 94H0Z"/>
+      <path fill="#6a848b" d="M0 92H220V126H0Z"/><path stroke="#c9caba" d="M40 102h56m35-6h48m-36 7h58M6 116h83m12-5h35"/>
+    </svg>
+  </article>
+  <article id="shot2">
+    <svg viewBox="0 0 220 126" aria-hidden="true">
+      <path fill="#b0c8c1" d="M0 0h220v126H0z"/>
+      <path fill="#62848c" d="M0 86 52 49 99 69 148 47 220 89V115H0Z"/>
+      <path fill="#244956" d="M0 0H220V96H194C186 2 34 2 26 96H0Z"/>
+      <path fill="#516f7a" d="M0 94H220V126H0Z"/>
+      <path fill="#102833" d="M69 84H156L141 95H84ZM85 84 91 73H132L137 84Z"/>
+      <path fill="#ffc886" d="M97 76h10v6H97zm14 0h10v6H111z"/>
+      <path stroke="#adc4ba" d="M5 102h66m14 2h48m12-4h63m-68 13h38M42 114H99"/>
+    </svg>
+  </article>
+  <article id="shot3">
+    <svg viewBox="0 0 220 126" aria-hidden="true">
+      <defs><radialGradient id="lamp"><stop stop-color="#ffe1a0"/><stop offset="1" stop-color="#ffa75b" stop-opacity="0"/></radialGradient></defs>
+      <path fill="#476178" d="M0 0h220v126H0z"/><path fill="#254252" d="M0 49 42 31 95 54 138 37 220 63V95H0Z"/>
+      <path fill="#172f39" d="M0 77 53 61 133 79H220V105H0Z"/><path fill="#3c5868" d="M0 94H220V126H0Z"/>
+      <path d="M97 94H220V87H97zm24-7V39h29v6h-24v42z" fill="#102631"/>
+      <circle fill="url(#lamp)" cx="146" cy="53" r="42"/><path fill="#ffdda1" d="M140 48h13v11h-13z"/>
+      <path stroke="#ffcd8f" stroke-width="2" d="M132 99h26m-21 6h12m-9 7h16m-15 7h7"/><path stroke="#74949a" d="M7 105h58m-17 9h44m76-10h44"/>
+    </svg>
+  </article>
+</section>
+<section class="operation">
+  <label for="prompt" id="inputLabel"></label>
+  <textarea id="prompt" rows="2" maxlength="360" spellcheck="false" autocomplete="off"></textarea>
+  <div class="actions"><button id="retry"></button><button id="reset"></button></div>
+  <div class="status" role="status" aria-live="polite">
+    <p id="summary"></p><span id="outputLabel"></span><p id="resultPrompt"></p>
+  </div>
+</section>
+<footer>
+  <span id="privacy"></span>
+  <a id="source" href="https://github.com/863370612aigc-dev/lhy-canvas/pull/2" target="_blank" rel="noopener noreferrer"></a>
+</footer>
+<details><summary id="about"></summary><p id="method"></p><pre id="license">MIT License
+
+Copyright (c) 2026 Asui Canvas contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre></details>
+</main>
+<!-- Generated from src/lib/canvas. Run node examples/sync-storyboard-demo.mjs to refresh. -->
+<script id="planner">
+var Planner = (function(exports) {
+	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+	function clampDuration(value) {
+		const parsed = typeof value === "number" ? value : Number.parseFloat(String(value ?? ""));
+		return Number.isFinite(parsed) ? Math.max(1, Math.min(60, Math.round(parsed))) : 5;
+	}
+	function defaultShotId(index) {
+		return globalThis.crypto?.randomUUID?.() ?? `storyboard-shot-${Date.now()}-${index}`;
+	}
+	function splitSentenceStream(text) {
+		return text.match(/[^。！？!?]+[。！？!?]?/g)?.map((part) => part.trim()).filter(Boolean) ?? [];
+	}
+	function splitScriptSegments(text) {
+		const normalized = text.replace(/\r\n?/g, "\n").trim();
+		if (!normalized) return [];
+		const blocks = normalized.split(/\n\s*\n|\n/).map((block) => block.trim()).filter(Boolean);
+		if (blocks.length > 1 || blocks.some((block) => block.includes("|"))) return blocks;
+		return splitSentenceStream(blocks[0]);
+	}
+	function titleFromVisual(visual, index) {
+		return visual.replace(/^[\s#*\-\d.、]+/, "").replace(/[。！？!?]+$/g, "").trim().slice(0, 18) || `镜头 ${String(index + 1).padStart(2, "0")}`;
+	}
+	function parseSegment(segment, index, id) {
+		const columns = segment.split("|").map((column) => column.trim());
+		const visual = columns[0] || segment.trim();
+		const dialogue = columns[1] ?? "";
+		const durationMatch = (columns[2] ?? "").match(/\d+(?:\.\d+)?/);
+		return {
+			id,
+			title: titleFromVisual(visual, index),
+			visual,
+			dialogue,
+			durationSeconds: clampDuration(durationMatch?.[0])
+		};
+	}
+	function createStoryboardShotsFromText(text, options = {}) {
+		const segments = splitScriptSegments(text).slice(0, 24);
+		const createId = options.createId ?? defaultShotId;
+		return segments.map((segment, index) => parseSegment(segment, index, options.existingShots?.[index]?.id ?? createId(index)));
+	}
+	function buildStoryboardShotPrompt(shot) {
+		return [
+			`镜头：${shot.title}`,
+			`画面：${shot.visual}`,
+			shot.dialogue ? `台词：${shot.dialogue}` : ""
+		].filter(Boolean).join("\n");
+	}
+	//#endregion
+	//#region src/lib/canvas/storyboard-expansion-rules.ts
+	function resolveExpansionPrompt(input) {
+		return (input.existingPromptIsManual ? input.existingPrompt?.trim() : "") || input.authoredPrompt;
+	}
+	/** `分镜 03 · 收尾` — the number is the shot's own index, one-based. */
+	function storyboardNodeLabel(prefix, shotIndex, shotTitle) {
+		const number = String(shotIndex + 1).padStart(2, "0");
+		const title = shotTitle.trim();
+		return title ? `${prefix} ${number} · ${title}` : `${prefix} ${number}`;
+	}
+	//#endregion
+	//#region src/lib/canvas/storyboard-image-plan.ts
+	function planStoryboardImageExpansion(sources) {
+		const ordered = [...sources].sort((left, right) => left.shotIndex - right.shotIndex);
+		const entries = [];
+		const skippedShotIds = [];
+		let createdCount = 0;
+		for (const source of ordered) {
+			if (!source.visual.trim()) {
+				skippedShotIds.push(source.shotId);
+				continue;
+			}
+			const action = source.existingImageNodeId ? "update" : "create";
+			if (action === "create") createdCount += 1;
+			entries.push({
+				shotId: source.shotId,
+				shotIndex: source.shotIndex,
+				action,
+				...source.existingImageNodeId ? { imageNodeId: source.existingImageNodeId } : {},
+				prompt: resolveExpansionPrompt({
+					authoredPrompt: source.prompt,
+					existingPrompt: source.existingPrompt,
+					existingPromptIsManual: source.existingPromptIsManual
+				}),
+				nodeName: storyboardNodeLabel("分镜", source.shotIndex, source.shotTitle),
+				needsConnection: !source.alreadyConnected
+			});
+		}
+		return {
+			entries,
+			skippedShotIds,
+			createdCount
+		};
+	}
+	function clampVideoDuration(seconds) {
+		return Math.min(15, Math.max(4, Number.isFinite(seconds) ? Math.round(seconds) : 4));
+	}
+	function planStoryboardVideoExpansion(sources) {
+		const ordered = [...sources].sort((left, right) => left.shotIndex - right.shotIndex);
+		const entries = [];
+		const skippedShotIds = [];
+		for (const source of ordered) {
+			if (!source.hasGeneratedImage) {
+				skippedShotIds.push(source.shotId);
+				continue;
+			}
+			const durationSeconds = clampVideoDuration(source.shotDurationSeconds);
+			const prompt = resolveExpansionPrompt({
+				authoredPrompt: source.prompt,
+				existingPrompt: source.existingPrompt,
+				existingPromptIsManual: source.existingPromptIsManual
+			});
+			entries.push({
+				shotId: source.shotId,
+				shotIndex: source.shotIndex,
+				shotTitle: source.shotTitle,
+				imageNodeId: source.imageNodeId,
+				action: source.existingVideoNodeId ? "update" : "create",
+				...source.existingVideoNodeId ? { videoNodeId: source.existingVideoNodeId } : {},
+				prompt,
+				durationSeconds,
+				durationAdjusted: durationSeconds !== Math.round(source.shotDurationSeconds)
+			});
+		}
+		return {
+			entries,
+			skippedShotIds
+		};
+	}
+	//#endregion
+	exports.buildStoryboardShotPrompt = buildStoryboardShotPrompt;
+	exports.createStoryboardShotsFromText = createStoryboardShotsFromText;
+	exports.planStoryboardImageExpansion = planStoryboardImageExpansion;
+	exports.planStoryboardVideoExpansion = planStoryboardVideoExpansion;
+	exports.storyboardNodeLabel = storyboardNodeLabel;
+	return exports;
+})({});
+</script>
+<script>
+"use strict"
+const byId = id => document.getElementById(id)
+const ui = {
+  zh: {
+    language:"English", heading:"补回第 2 镜，第 3 镜会变吗？",
+    intro:"第 2 镜还没出图，先试着改一下第 3 镜的提示词。补图后，看看哪些节点被复用了。",
+    titles:["雾中的桥","小船穿过桥洞","岸边的灯亮了"], inputLabel:"03  ·  试着修改视频提示词",
+    sample:"镜头缓慢推向岸边的灯，保留水面倒影。", fill:"补齐 02 并重新编排", rerun:"再运行一次", reset:"重置",
+    create:"新建", update:"复用", skip:"等待出图", pass:"第 @ 轮", time:"秒", outputLabel:"03  ·  本轮采用的提示词",
+    privacy:"仅在本机运行，刷新后清空。", source:"查看代码与测试 ↗", about:"运行原理与许可",
+    method:"本例调用 LHY Canvas 实际使用的脚本拆分、图片和视频编排函数。示意图和出图状态用于模拟，节点 ID 只在本页有效。不会生成媒体、上传文字或调用模型。清空提示词后重新运行，会使用脚本生成的默认提示词。",
+  },
+  en: {
+    language:"中文", heading:"Will a late frame change shot 03?",
+    intro:"Frame 02 is still rendering. Edit the prompt for shot 03, then add the missing frame and see which nodes are reused.",
+    titles:["Bridge in mist","Passing under the bridge","A light on shore"],inputLabel:"03  ·  Edit the video prompt",
+    sample:"Push in slowly on the lamp. Keep its reflection in the water.",fill:"Add 02 and retry",rerun:"Run again",reset:"Reset",
+    create:"Created",update:"Reused",skip:"Pending",pass:"Pass @",time:"s",outputLabel:"03  ·  Prompt applied on this pass",
+    privacy:"Runs on this device. Reload to clear.",source:"Code and tests ↗",about:"How it works and license",
+    method:"This example uses the script parser and the image and video planners from LHY Canvas. Artwork, frame readiness and local IDs are simulated. No rendering, uploads or model calls. Clear the prompt and rerun to use the script default.",
+  }
+}
+let lang = navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en"
+let pass, plan, nextId, shots, images
+const nodes = new Map()
+for (let n=1; n<=3; n++) {
+  byId("shot"+n).insertAdjacentHTML("beforeend",
+    '<div class="caption"><div class="legend"><span class="index"></span><small></small></div><div class="label"></div><div class="state"></div><div class="id"></div></div>')
+}
+function run() {
+  pass++
+  plan = Planner.planStoryboardVideoExpansion([...images.entries].reverse().map(entry => {
+    const shot = shots[entry.shotIndex]
+    const existing = nodes.get(shot.id)
+    const edited = Boolean(existing) && shot.id === "s3"
+    return {
+      shotId:shot.id, shotIndex:entry.shotIndex, shotTitle:shot.title, prompt:entry.prompt,
+      shotDurationSeconds:shot.durationSeconds, imageNodeId:"img-"+shot.id,
+      hasGeneratedImage:pass>1 || shot.id!=="s2", existingVideoNodeId:existing?.id,
+      existingPromptIsManual:edited, existingPrompt:edited ? byId("prompt").value : undefined
+    }
+  }))
+  for (const entry of plan.entries) {
+    nodes.set(entry.shotId, {id:entry.videoNodeId || "V"+String(nextId++).padStart(2,"0"), prompt:entry.prompt})
+  }
+  render()
+}
+function reset() {
+  pass=0
+  nextId=1
+  nodes.clear()
+  const lines=ui[lang].titles.map((title,i) => title+" | | "+[5,6,8][i])
+  shots=Planner.createStoryboardShotsFromText(lines.join("\n"),{createId:i=>"s"+(i+1)})
+  images=Planner.planStoryboardImageExpansion(shots.map((shot,shotIndex)=>({
+    shotId:shot.id,shotIndex,shotTitle:shot.title,visual:shot.visual,prompt:Planner.buildStoryboardShotPrompt(shot)
+  })))
+  byId("prompt").value=ui[lang].sample
+  run()
+}
+function render() {
+  const t=ui[lang]
+  document.documentElement.lang=lang==="zh"?"zh-CN":"en"
+  document.title="LHY Canvas · "+t.heading
+  for (const key of ["language","heading","intro","inputLabel","reset","privacy","source","outputLabel","about","method"]) byId(key).textContent=t[key]
+  byId("pass").textContent=t.pass.replace("@",pass)
+  byId("retry").textContent=pass===1?t.fill:t.rerun
+  for (const [i,shot] of shots.entries()) {
+    const card=byId("shot"+(i+1)), entry=plan.entries.find(item=>item.shotId===shot.id)
+    const action=entry?.action || "skip", node=nodes.get(shot.id)
+    card.dataset.action=action
+    card.dataset.node=node?.id || ""
+    card.querySelector(".index").textContent=Planner.storyboardNodeLabel("",entry?.shotIndex ?? i,"").trim()
+    card.querySelector("small").textContent=(entry?.durationSeconds ?? shot.durationSeconds)+t.time
+    card.querySelector(".label").textContent=t.titles[i]
+    card.querySelector(".state").textContent=t[action]
+    card.querySelector(".id").textContent=node ? "ID "+node.id : "—"
+  }
+  const created=plan.entries.filter(e=>e.action==="create").length
+  const reused=plan.entries.length-created
+  const skipped=plan.skippedShotIds.length
+  byId("summary").textContent=lang==="zh"
+    ? "新建 "+created+"　复用 "+reused+"　等待 "+skipped
+    : created+" created  ·  "+reused+" reused  ·  "+skipped+" pending"
+  byId("resultPrompt").textContent=nodes.get("s3").prompt
+}
+byId("language").onclick=()=>{
+  lang=lang==="en"?"zh":"en"
+  render()
+}
+byId("retry").onclick=run
+byId("reset").onclick=reset
+reset()
+</script>
+</body>
+</html>

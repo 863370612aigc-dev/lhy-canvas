@@ -16,13 +16,23 @@ You edit the video prompt for shot 03. When frame 02 arrives, running the planne
 should create a video node **only for shot 02**. Both existing nodes should keep their
 original numbers, and shot 03 should keep your edit.
 
-Use Node 24 and pnpm 11 from the repository root. The test runs locally after installation.
-It uses the actual planning functions without rendering media or calling a model.
+**Try it on a phone or computer.** Download [the standalone HTML file](examples/storyboard-retry.html)
+with GitHub’s **Download raw file** button and open it in a browser.
+Edit the prompt for 03 and run the planner twice. Compare the node IDs after each pass.
+The example uses the actual planning functions with simulated frame readiness. It never calls a model.
+
+**手机试用**　下载[中英文离线示例](examples/storyboard-retry.html)，用浏览器打开。改写第 3 镜的提示词，再补齐第 2 镜。对比两轮节点 ID，检查手写提示词是否保留。无需安装依赖或输入密钥。
+
+**Run the tests.** With Node 24 and pnpm 11, run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm exec vitest run examples/storyboard-retry.test.ts --reporter=verbose
+pnpm exec vitest run examples/ --reporter=verbose
+node examples/sync-storyboard-demo.mjs --check
 ```
+
+After editing the planners, run `node examples/sync-storyboard-demo.mjs` to refresh the embedded code.
+The rest of the HTML stays editable by hand.
 
 [Read the three-shot example](examples/storyboard-retry.test.ts) · [Video planner](src/lib/canvas/storyboard-video-plan.ts) · [Recovery tests](src/lib/canvas-backup/restore.test.ts)
 
